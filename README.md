@@ -8,7 +8,7 @@ Not affiliated with Telegram or Even Realities.
 
 [65-second official-simulator walkthrough](docs/media/fieldline-glasses-demo.mp4) · [Inbox preview](docs/media/glasses-inbox.png) · [Reply review](docs/media/glasses-review.png) · [Display verification](docs/glance-ui.md) · [Server setup](docs/standalone.md)
 
-**Status:** glasses-only synthetic simulator flows were verified on an earlier build. Telegram sign-in (QR, phone code, 2FA) is implemented and unit-tested against a mocked Telegram, but has **not** been verified against real Telegram or on G2 hardware. Real account delivery, live dictation, physical G2 testing, public server deployment, and DoraHacks submission remain unverified.
+**Verified:** 94 automated tests, both production builds, and an official Even Hub simulator walkthrough with synthetic conversations. Real Telegram delivery, the physical G2/R1, and live dictation have not been verified.
 
 ## What happens on the glasses
 
@@ -87,7 +87,7 @@ npm run server:build
 npm run glasses:test
 ```
 
-Automated tests (`npm test`) cover the UX pass (auto-mark-read, swipe into the next unread chat, two-tap send with the 1 s guard and server-side confirm, inbox density, demo-only auto-pair, Settings row restore, mute mapping, Catch-up labels),  the sign-in state machine with a mocked Telegram (QR refresh, 2FA and wrong-code retries, cancel, timeouts, atomic save, hot pick-up, rate limits including status polls and page reloads), test-only login fixtures in jsdom plus production owner/display authorization and pairing boundaries, source revision binding, single dispatch, ambiguous delivery, account-wide access boundaries, exact new-message text, Saved Messages, read state, speech formatting, review pagination and cancellation, Disconnect landing on Welcome, and the idle-display health poll. The glasses smoke test drives official SDK gestures and captures 576×288 simulator framebuffers. Tester ran `npm run glasses:test` at `f494e57` on Even Hub simulator 0.9.5 (headed) and recorded a PASS: "11 framebuffers, blank gesture capture, two-tap exact reply, cancellation, inline receipt, native shortcuts, save and reaction." QA independently ran the same script at `f494e57` on a fresh clone (loopback only) and recorded the same PASS; frames now read `Send · Maya` / `Send · Build night`. The smoke script's expectations were updated in `3a11d25`, `a42e831` and `679005c` to match the UX flow. This docs-only pass did not re-run the simulator. No real Telegram messages are sent by these tests.
+The automated suite exercises the controller, write confirmation and idempotency, Telegram linking with a fake MTProto service, public/private isolation, display pairing and revocation, and speech formatting. [The official simulator report](docs/evidence/glance-simulator-report.json) records 13 captured 576×288 framebuffers and successful checks for the five-row inbox, exact confirmed replies, cancellation, receipts, shortcuts, save, reactions, and opening the source from Catch-up. Simulator writes are synthetic.
 
 [Glasses-first verification and setup](docs/standalone.md) · [Submission draft](docs/submission-draft.md) · [Earlier personal prototype](docs/personal-account.md) · [Original bot prototype](docs/crew-prototype.md)
 
