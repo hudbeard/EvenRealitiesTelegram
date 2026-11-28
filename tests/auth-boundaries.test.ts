@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -55,15 +55,166 @@ test("startup never implicitly selects live mode or binds a live wildcard listen
 });
 
 test("public demo has no Telegram browser login, owner listener, or external integrations", async (t) => {
-  const app = await start(t, ["--public-demo"], { STT_API_URL: "https://example.invalid", REPLY_AI_URL: "https://example.invalid", REPLY_AI_MODEL: "unused" });
+  const app = await start(t, ["--public-demo"], {
+    STT_API_URL: "https://example.invalid", REPLY_AI_URL: "https://example.invalid", REPLY_AI_MODEL: "unused",
+    FIELDLINE_WHISPER_CLI: "/nonexistent/whisper-cli", FIELDLINE_WHISPER_MODEL: "/nonexistent/tiny.en.bin",
+  });
   await app.ready();
   const health = await (await fetch(app.base + "/api/health")).json();
   assert.equal(health.synthetic, true);
   assert.equal(health.voiceEnabled, false);
+  assert.equal(health.publicDictation, false);
   assert.equal(health.replyIdeasEnabled, false);
   assert.equal((await fetch(app.base + "/login")).status, 404);
   assert.equal((await fetch(app.base + "/api/login/qr/start", post())).status, 404);
   await assert.rejects(fetch(app.owner + "/login"));
+});
+
+const voiceOrigin = "https://fieldline.example";
+async function startVoice(t: TestContext, program: string) {
+  const dir = await mkdtemp(resolve(process.env.TMPDIR ?? ".", "fieldline-voice-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cli = resolve(dir, "whisper-cli"), model = resolve(dir, "tiny.en.bin");
+  await writeFile(cli, `#!${process.execPath}\n${program}`, { mode: 0o700 });
+  await writeFile(model, "test model");
+  const app = await start(t, ["--public-demo"], {
+    PERSONAL_ORIGIN: voiceOrigin, FIELDLINE_WHISPER_CLI: cli, FIELDLINE_WHISPER_MODEL: model,
+    FIELDLINE_PUBLIC_DICTATION: "true", STT_API_URL: "https://example.invalid",
+  });
+  return pairVoice(app);
+}
+async function pairVoice(app: Awaited<ReturnType<typeof start>>) {
+  await app.ready();
+  const { id, code } = await (await fetch(app.base + "/api/pair", post())).json();
+  await fetch(app.base + "/api/pair/approve", post({ code }));
+  const { token } = await (await fetch(app.base + "/api/pair/status", post({ id }))).json();
+  assert.match(token, /^[a-f0-9]{64}$/);
+  const headers = { Origin: voiceOrigin, "Content-Type": "application/octet-stream", Authorization: "Bearer " + token };
+  const request = (overrides: Record<string, string> = {}, body = Buffer.alloc(3200, 9)) => fetch(app.base + "/api/transcribe", {
+    method: "POST", headers: { ...headers, ...overrides }, body,
+  });
+  return { ...app, headers, request };
+}
+
+test("opt-in public dictation pipes authenticated PCM to the local CPU in memory", async (t) => {
+  const app = await startVoice(t, `const chunks = [];
+    process.stdin.on('data', b => chunks.push(b));
+    process.stdin.on('end', () => {
+      const wav = Buffer.concat(chunks);
+      if (wav.toString('ascii', 0, 4) !== 'RIFF' || wav[44] !== 9 ||
+          !process.argv.includes('--no-gpu') || !process.argv.includes('--threads')) process.exit(1);
+      process.stderr.write('private-engine-diagnostic');
+      process.stdout.write(' Private synthetic transcript.\\n');
+    });`);
+  const health = await (await fetch(app.base + "/api/health")).json();
+  assert.equal(health.voiceEnabled, true);
+  assert.equal(health.publicDictation, true);
+  assert.equal(health.dictationMaxSeconds, 10);
+  assert.equal((await app.request({ Authorization: "Bearer " + "0".repeat(64) })).status, 401);
+  const result = await app.request();
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await result.json(), { text: "Private synthetic transcript." });
+  assert.doesNotMatch(app.output(), /private-engine-diagnostic|Private synthetic transcript/);
+  for (const suffix of ["", "-wal", "-shm"]) {
+    const sqlite = await readFile(resolve(app.cwd, ".data/personal-demo.sqlite" + suffix));
+    assert.equal(sqlite.includes("Private synthetic transcript."), false);
+    assert.equal(sqlite.includes(Buffer.alloc(3200, 9)), false);
+  }
+});
+
+test("preview dictation rejects wrong origin, non-audio, oversized input and excess inference", async (t) => {
+  const app = await startVoice(t, `process.stdin.resume();
+    process.stdin.on('end', () => setTimeout(() => process.stdout.write('bounded'), 250));`);
+  assert.equal((await app.request({ Origin: "https://other.example" })).status, 403);
+  assert.equal((await app.request({ Origin: "" })).status, 403);
+  assert.equal((await app.request({ "Content-Type": "text/plain" })).status, 415);
+  assert.equal((await app.request({ "Content-Encoding": "gzip" })).status, 415);
+  assert.equal((await app.request({}, Buffer.alloc(320002, 9))).status, 413);
+  assert.equal((await app.request({}, Buffer.alloc(3201, 9))).status, 400);
+  const simultaneous = await Promise.all([app.request(), app.request()]);
+  assert.deepEqual(simultaneous.map(r => r.status).sort(), [200, 429]);
+  assert.equal((await app.request()).status, 200);
+  assert.equal((await app.request()).status, 429);
+  assert.equal((await fetch(app.base + "/api/glasses/action", post({ confirmed: true }, { Authorization: app.headers.Authorization }))).status, 404);
+  assert.equal((await fetch(app.base + "/api/logout", post({}, { Authorization: app.headers.Authorization }))).status, 200);
+  assert.equal((await app.request()).status, 401);
+});
+
+async function startGuard(t: TestContext, app: Awaited<ReturnType<typeof start>>, enabled = true) {
+  const listen = await port();
+  const page = resolve(app.cwd, "glasses.html");
+  await writeFile(page, "<!doctype html><body><main>test page</main></body>");
+  const guard = spawn(process.execPath, [new URL("../deploy/preview/ingress.mjs", import.meta.url).pathname], {
+    env: { FIELDLINE_GUARD_PORT: String(listen), PERSONAL_PORT: new URL(app.base).port,
+      FIELDLINE_PAGE: page, PERSONAL_ORIGIN: voiceOrigin, FIELDLINE_PUBLIC_DICTATION: String(enabled) },
+  });
+  const closed = once(guard, "close");
+  t.after(async () => { guard.kill(); await closed; });
+  const base = `http://127.0.0.1:${listen}`;
+  for (let i = 0; i < 40; i++) {
+    if (guard.exitCode !== null) assert.fail("Preview guard did not start.");
+    try { if ((await fetch(base + "/api/health")).ok) return base; } catch {}
+    await new Promise(done => setTimeout(done, 25));
+  }
+  assert.fail("Preview guard did not respond.");
+}
+
+test("preview guard exposes only bounded audio uploads from the exact web origin", async (t) => {
+  const app = await startVoice(t, `process.stdin.resume(); process.stdin.on('end', () => process.stdout.write('through the guard'));`);
+  const base = await startGuard(t, app);
+  const probe = (headers = {}, body = Buffer.alloc(3200, 9), suffix = "") => fetch(base + "/api/transcribe" + suffix, {
+    method: "POST", headers: { ...app.headers, ...headers }, body,
+  });
+  assert.equal((await fetch(base + "/api/transcribe")).status, 404);
+  assert.equal((await probe({}, undefined, "?unexpected=1")).status, 404);
+  assert.equal((await probe({ Origin: "" })).status, 403);
+  assert.equal((await probe({ Authorization: "" })).status, 401);
+  assert.equal((await probe({ Authorization: "Bearer " + "0".repeat(64) })).status, 401);
+  assert.equal((await probe({ "Content-Type": "application/json" })).status, 415);
+  assert.equal((await probe({ "Content-Encoding": "gzip" })).status, 415);
+  assert.equal((await probe({}, Buffer.alloc(320002))).status, 413);
+  const chunked = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(320002)); controller.close(); } });
+  const streamed = await fetch(base + "/api/transcribe", {
+    method: "POST", headers: app.headers, body: chunked, duplex: "half",
+  } as RequestInit);
+  assert.equal(streamed.status, 413);
+  assert.deepEqual(await (await probe()).json(), { text: "through the guard" });
+  for (const path of ["/api/glasses/action", "/api/login/qr/start", "/api/glasses/chats/demo:maya/read"]) {
+    assert.equal((await fetch(base + path, post({}, { Authorization: app.headers.Authorization }))).status, 404);
+  }
+  for (const path of ["/personal.html", "/v1/audio/transcriptions", "/models/tiny.en.bin"]) {
+    assert.equal((await fetch(base + path)).status, 404);
+  }
+  const disabled = await startGuard(t, app, false);
+  assert.equal((await fetch(disabled + "/api/transcribe", {
+    method: "POST", headers: app.headers, body: Buffer.alloc(3200, 9),
+  })).status, 404);
+});
+
+const realPCM = process.env.FIELDLINE_TEST_JFK_PCM;
+test("native tiny.en recognizes real JFK speech through the guarded preview and private demo", {
+  skip: realPCM ? false : "provide FIELDLINE_TEST_JFK_PCM and local whisper.cpp artifacts",
+}, async (t) => {
+  const env = {
+    PERSONAL_ORIGIN: voiceOrigin,
+    FIELDLINE_WHISPER_CLI: process.env.FIELDLINE_WHISPER_CLI,
+    FIELDLINE_WHISPER_MODEL: process.env.FIELDLINE_WHISPER_MODEL,
+  };
+  const audio = await readFile(realPCM!);
+  for (const mode of ["--public-demo", "--demo"]) {
+    const preview = mode === "--public-demo";
+    const app = await pairVoice(await start(t, [mode], { ...env, FIELDLINE_PUBLIC_DICTATION: String(preview) }));
+    const base = preview ? await startGuard(t, app) : app.base;
+    assert.equal((await (await fetch(base + "/api/health")).json()).voiceEnabled, true);
+    const since = performance.now();
+    const result = await fetch(base + "/api/transcribe", { method: "POST", headers: app.headers, body: audio });
+    assert.equal(result.status, 200, await result.clone().text());
+    const { text } = await result.json();
+    assert.match(text, /ask not what your country can do for you/i);
+    assert.doesNotMatch(app.output(), /country can do for you/i);
+    t.diagnostic(`${mode} ${Math.round(performance.now() - since)} ms: ${text}`);
+  }
 });
 
 test("owner browser QR is opt-in, authenticated, same-origin, and absent on the display listener", async (t) => {
