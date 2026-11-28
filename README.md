@@ -8,7 +8,7 @@ Not affiliated with Telegram or Even Realities.
 
 [65-second official-simulator walkthrough](docs/media/fieldline-glasses-demo.mp4) · [Inbox preview](docs/media/glasses-inbox.png) · [Reply review](docs/media/glasses-review.png) · [Display verification](docs/glance-ui.md) · [Server setup](docs/standalone.md)
 
-**Verified:** 94 automated tests, both production builds, and an official Even Hub simulator walkthrough with synthetic conversations. Real Telegram delivery, the physical G2/R1, and live dictation have not been verified.
+**Verified:** both production builds, automated tests, and an official Even Hub simulator walkthrough with synthetic conversations. Dictation gestures were checked in the simulator; recording through draft review was checked in Chromium with synthetic audio and a loopback transcript fixture. Physical G2/R1 capture, live transcription quality, and real Telegram delivery were not verified by those checks.
 
 ## What happens on the glasses
 
@@ -57,6 +57,10 @@ Real Telegram sign-in and physical G2 pairing remain unverified; tests use fake 
 ## Dictation and reply ideas
 
 Set `STT_API_URL` to a Whisper-compatible transcription URL. The optional `STT_API_KEY` and `STT_MODEL` live on the server.
+
+On G2, hold on a message to dictate a reply or hold in Chats to search. In the HTTPS browser mirror (or on localhost), choose **Dictate with this device**. The first attempt explains that completed clips go to the Fieldline server and may use its configured speech service. Allowing dictation applies only to this app session and does not start the microphone; hold or choose Dictate again. Release on G2 or choose **Finish recording** in the browser. Cancel before finishing to discard the clip without uploading it. After finishing, cancel discards the result locally; it cannot recall audio already sent to the server. Dictation itself never sends anything to Telegram. Review before confirming a private send; the public dictation preview is draft-only. Quick replies remain available with no microphone.
+
+[Dictation test commands and evidence](docs/dictation-verification.md)
 
 For model-backed suggestions, set `REPLY_AI_URL` to an OpenAI-compatible Chat Completions endpoint that supports JSON Schema output and `max_tokens`. Set `REPLY_AI_MODEL` and, if required, `REPLY_AI_KEY`. The server shares an excerpt of the selected message with this provider when you open reply ideas. You can use a local provider such as [Ollama](https://docs.ollama.com/api/openai-compatibility). The model adds short follow-up questions. Built-in acknowledgements remain available, including when the model is slow or unavailable.
 

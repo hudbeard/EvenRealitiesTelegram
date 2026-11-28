@@ -4,10 +4,11 @@ import {
   AudioInputSource,
   type EvenAppBridge,
 } from "@evenrealities/even_hub_sdk";
-import { GlassesApp, type Frame, type Input } from "./controller.js";
+import { GlassesApp, type Frame, type Input, type VoiceIntent } from "./controller.js";
 import { GlassesDisplay, displayBadge, displayFooter } from "./display.js";
 import { clampLines } from "./text.js";
-import { GlassesMicrophone, type VoiceMode } from "./voice.js";
+import { GlassesMicrophone, VoiceLimitError, type VoiceMode } from "./voice.js";
+import { BrowserMicrophone } from "./browser-voice.js";
 import { PairingCountdown, formatRemaining } from "./pairing.js";
 import { requestTimeout, offlineMessage } from "./net.js";
 import { IdleHealthPoll } from "./health-poll.js";
@@ -21,12 +22,29 @@ import {
 } from "./session.js";
 import "./style.css";
 const host = document.getElementById("app")!;
-host.innerHTML =
-  '<main><header><span class="brand">FIELDLINE</span><span>Telegram for your glasses</span></header><section class="intro"><p class="eyebrow">YOUR CONVERSATIONS. HEADS UP.</p><h1>Telegram lives here.</h1><p>Browse, read, write and respond using your G2 or R1 controls. This screen mirrors the glasses. Your phone is only needed for setup and to host Even Hub.</p></section><section class="display" aria-label="Glasses display mirror"><div class="display-head"><img id="screen-icon" alt="" width="26" height="26"><h2 id="title"></h2><span id="badge"></span></div><div class="screen-content"><p id="context" hidden></p><pre id="body"></pre><div id="split" hidden><div id="rows"></div><div class="screen-preview"><strong id="preview-title"></strong><pre id="preview-detail"></pre></div></div></div><p id="footer"></p></section><p id="status" role="status">Connecting…</p><nav aria-label="Simulator controls"><button data-input="up" aria-label="Swipe up">↑<small>Previous</small></button><button data-input="tap">●<small>Tap / open</small></button><button data-input="down" aria-label="Swipe down">↓<small>Next</small></button><button data-input="back">↩<small>Double / back</small></button></nav><p class="hint">Swipe to select · Tap to open · Double tap to go back<br>Hold to dictate while composing or searching</p><details><summary>Account setup & server</summary><p>The backend holds your personal Telegram session. Run <code>npm run personal:login</code> on your server, then approve the pairing code shown in your glasses with <code>npm run personal:approve -- CODE</code>. Never paste Telegram login codes into this page.</p><p>Voice needs a configured speech-to-text endpoint. Quick replies are available without speech setup.</p><a href="personal.html">Open optional companion workspace</a></details></main>';
+host.innerHTML = `<main>
+  <header><span class="brand">FIELDLINE</span><span>Telegram for your glasses</span></header>
+  <section class="intro"><p class="eyebrow">YOUR CONVERSATIONS. HEADS UP.</p><h1>Telegram lives here.</h1><p>Browse, read, write and respond using your G2 or R1 controls. This screen mirrors the glasses and can also control the preview.</p></section>
+  <section class="display" aria-label="Glasses display mirror"><div class="display-head"><img id="screen-icon" alt="" width="26" height="26"><h2 id="title"></h2><span id="badge"></span></div><div class="screen-content"><p id="context" hidden></p><pre id="body"></pre><div id="split" hidden><div id="rows"></div><div class="screen-preview"><strong id="preview-title"></strong><pre id="preview-detail"></pre></div></div></div><p id="footer"></p></section>
+  <p id="status" role="status">Connecting…</p>
+  <nav aria-label="Display controls"><button data-input="up" aria-label="Swipe up">↑<small>Previous</small></button><button data-input="tap">●<small>Tap / open</small></button><button data-input="down" aria-label="Swipe down">↓<small>Next</small></button><button data-input="back">↩<small>Double / back</small></button></nav>
+  <p class="hint">Swipe to select · Tap to open · Double tap to go back</p>
+  <section class="voice-panel" aria-label="Dictation" hidden id="voice-panel">
+    <p id="voice-hint" role="status"></p>
+    <button type="button" id="voice-start" hidden>Dictate with this device</button>
+    <button type="button" id="voice-allow" hidden>Allow dictation</button>
+    <button type="button" id="voice-finish" hidden>Finish recording</button>
+    <button type="button" id="voice-cancel" hidden>Cancel dictation</button>
+  </section>
+  <details><summary>Account setup & server</summary><p>The backend holds your personal Telegram session. Run <code>npm run personal:login</code> on your server, then approve the pairing code shown in your glasses with <code>npm run personal:approve -- CODE</code>. Never paste Telegram login codes into this page.</p><p>Dictation needs a configured speech-to-text service. Quick replies are available without it.</p><a href="personal.html">Open optional companion workspace</a></details>
+</main>`;
 const el = (id: string) => document.getElementById(id)!;
 const apiBase = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
 const session = new DisplaySession(localStorage);
 let health: Health | undefined;
+let voiceAllowed = false;
+let voiceStage: "idle" | "consent" | "starting" | "listening" | "processing" | "notice" = "idle";
+let activeVoice: { intent: VoiceIntent; source: "glasses" | "browser" } | undefined;
 let bridge: EvenAppBridge | undefined,
   display: GlassesDisplay | undefined,
   running = true,
@@ -56,6 +74,7 @@ async function api(path: string, body?: unknown) {
     });
     const data = await r.json();
     if (r.status === 401) {
+      voiceAllowed = false;
       session.clear();
       throw Object.assign(
         new Error("Display session expired. Tap to pair again."),
@@ -108,7 +127,8 @@ function render(frame: Frame) {
   el("footer").replaceChildren(action, hints ? "  ·  " + hints : "");
   (el("screen-icon") as HTMLImageElement).src =
     "./g2/icons/" + frame.icon + ".png";
-  if (synthetic) console.log("GLASSES_FRAME", JSON.stringify(frame));
+  renderVoiceControls();
+  if (synthetic && !app.publicPreview) console.log("GLASSES_FRAME", JSON.stringify(frame));
   if (display && running) {
     queue = queue
       .then(async () => {
@@ -126,10 +146,10 @@ const app = new GlassesApp(
   async () => {
     await bridge?.shutDownPageContainer(1);
   },
-  () => startVoice("toggle"),
+  (intent) => startVoice("toggle", intent),
 );
 const healthPoll = new IdleHealthPoll({
-  isIdle: () => !!session.token && running && app.mode === "menu",
+  isIdle: () => !!session.token && running && app.mode === "menu" && voiceStage === "idle",
   check: async () => {
     await api("/health");
   },
@@ -148,6 +168,7 @@ function stopPairing() {
 // a 401 error (sometimes a frozen DISCONNECT? frame) that ignored taps.
 app.disconnected = () => {
   session.clear();
+  voiceAllowed = false;
   healthPoll.stop();
   stopPairing();
   render(welcomeFrame());
@@ -252,6 +273,12 @@ async function pollPair() {
   }
 }
 async function input(event: Input, nativeIndex?: number) {
+  if (!running) return;
+  if (voiceStage === "consent" || voiceStage === "notice") {
+    if (event === "tap") dismissVoice(voiceStage === "consent");
+    else if (event === "back") dismissVoice();
+    return;
+  }
   if (mic.busy) {
     if (event === "back") await mic.cancel();
     else if (event === "tap" && mic.recording && mic.mode === "toggle")
@@ -316,28 +343,38 @@ document
     (b) => (b.onclick = () => safe(() => input(b.dataset.input as Input))),
   );
 const mic = new GlassesMicrophone({
-  control: (enabled) => bridge!.audioControl(enabled, AudioInputSource.Glasses),
-  listening: (mode) =>
+  control: async (enabled, signal) => {
+    if (activeVoice?.source === "glasses")
+      return bridge!.audioControl(enabled, AudioInputSource.Glasses);
+    if (enabled) return browserMic.start(signal);
+    browserMic.stop();
+    return true;
+  },
+  listening: (mode) => {
+    voiceStage = "listening";
     render({
       title: "Listening",
       body:
-        app.inputPurpose === "chats"
+        activeVoice?.intent.purpose === "chats"
           ? "Say a chat name."
-          : app.inputPurpose === "messages"
+          : activeVoice?.intent.purpose === "messages"
             ? "Say what to find in this chat."
             : "Speak your message.",
       footer:
         (mode === "hold" ? "Release  Done" : "Tap  Done") +
         "     Double tap  Cancel",
       icon: "mic",
-    }),
-  processing: () =>
+    });
+  },
+  processing: () => {
+    voiceStage = "processing";
     render({
       title: "Transcribing",
       body: "Preparing your words…",
       footer: "Double tap  Cancel",
       icon: "mic",
-    }),
+    });
+  },
   transcribe: async (pcm, signal) => {
     const response = await fetch(apiBase + "/api/transcribe", {
       method: "POST",
@@ -350,35 +387,126 @@ const mic = new GlassesMicrophone({
       body: pcm,
       signal: AbortSignal.any([signal, AbortSignal.timeout(22000)]),
     });
+    if (response.status === 401) {
+      voiceAllowed = false;
+      session.clear();
+      throw Object.assign(new Error("Display session expired. Tap to pair again."), { status: 401 });
+    }
     const result = await response.json();
     if (!response.ok || typeof result.text !== "string" || !result.text.trim())
-      throw new Error(result.error ?? "Couldn’t hear that. Try again.");
+      throw new Error("No transcript was returned. Try again or use Quick Replies.");
     return result.text;
   },
-  draft: (text) => app.voiceText(text),
-  restore: () => {
-    if (running) render(app.frame);
+  draft: (text) => {
+    activeVoice!.intent.prepare();
+    voiceStage = "idle";
+    activeVoice = undefined;
+    return app.voiceText(text);
   },
-  error,
+  restore: () => dismissVoice(),
+  error: voiceError,
+});
+const browserMic = new BrowserMicrophone((pcm) => {
+  if (activeVoice?.source === "browser") mic.accept(pcm);
 });
 
-async function startVoice(mode: VoiceMode = "hold") {
-  if (!session.token || !app.active || !bridge || !app.voiceEnabled || mic.busy) return;
-  if (mode === "hold") {
-    if (app.busy || !app.canDictate()) return;
-    app.prepareDictation();
-  }
-  await mic.start(mode);
+function dismissVoice(allow = false) {
+  if (allow) voiceAllowed = true;
+  voiceStage = "idle";
+  activeVoice = undefined;
+  if (running) render(app.frame);
+  else current = app.frame;
 }
+function voiceError(err: unknown) {
+  if (!running) return;
+  if ((err as { status?: number })?.status === 401) return error(err);
+  voiceStage = "notice";
+  render({
+    title: err instanceof VoiceLimitError ? "Recording limit" : "Dictation unavailable",
+    body: err instanceof VoiceLimitError ? err.message : "Couldn’t transcribe this recording. Try again or use Quick Replies.\nNothing was sent to Telegram.",
+    footer: "Tap  Back     Double tap  Back",
+    icon: "mic",
+  });
+}
+function renderVoiceControls() {
+  const paired = !!session.token && running;
+  const ready = paired && app.voiceEnabled && app.canDictate() && current === app.frame;
+  const consent = voiceStage === "consent";
+  const starting = voiceStage === "starting";
+  const listening = voiceStage === "listening";
+  const processing = voiceStage === "processing";
+  const active = starting || listening || processing;
+  const glasses = activeVoice?.source === "glasses";
+  el("voice-panel").hidden = !paired;
+  el("voice-start").hidden = !ready || !!display || voiceStage !== "idle";
+  el("voice-allow").hidden = !consent;
+  el("voice-finish").hidden = !listening || glasses;
+  el("voice-cancel").hidden = !consent && !active;
+  el("voice-hint").textContent = consent
+    ? "When you finish a recording, audio goes to the Fieldline server for transcription. It may use a service configured by the server owner. Nothing is sent to Telegram by dictation."
+    : starting ? "Starting microphone…"
+    : listening ? (glasses ? "Recording from the glasses. Finish on the glasses or cancel here." : "Recording from this device. Finish to transcribe, or cancel to discard.")
+    : processing ? "Transcribing. Cancel to discard the result."
+    : !app.voiceEnabled ? "Dictation is off on this server. Quick replies still work."
+    : display ? "Hold on a message to dictate a reply, or in Chats to search. Release to finish; double tap cancels."
+    : ready ? (app.publicPreview ? "Search or draft with this device’s microphone. Sending is off in this preview." : "Search or draft with this device’s microphone. Review before sending.")
+    : "Open a chat or reply to dictate, or return to Chats to search by voice.";
+}
+function startCurrentVoice(mode: VoiceMode) {
+  if (app.busy || !app.canDictate() || current !== app.frame) return Promise.resolve();
+  return startVoice(mode, {
+    purpose: app.mode === "menu" ? "chats" : "compose",
+    prepare: () => app.prepareDictation(),
+  });
+}
+async function startVoice(mode: VoiceMode, intent: VoiceIntent) {
+  if (!session.token || !running || !app.active || !app.voiceEnabled || mic.busy || voiceStage !== "idle") return;
+  if (mode === "hold" && !display) return;
+  if (!voiceAllowed) {
+    voiceStage = "consent";
+    render({
+      title: "Enable dictation?",
+      body: "Audio goes to the Fieldline server, which may use a speech service.\nNothing goes to Telegram.\nAllow for this app session?",
+      footer: "Tap  Allow     Double tap  Cancel",
+      icon: "mic",
+    });
+    return; // Neither the initial gesture nor the consent tap starts recording.
+  }
+  activeVoice = { intent, source: display ? "glasses" : "browser" };
+  voiceStage = "starting";
+  render({ title: "Starting microphone…", body: "Cancel to keep your draft unchanged.", footer: "Double tap  Cancel", icon: "mic" });
+  try {
+    await mic.start(mode, app.dictationMaxSeconds * 1000);
+  } catch {
+    activeVoice = undefined;
+    if (!running) return;
+    voiceStage = "notice";
+    render({
+      title: "Microphone unavailable",
+      body: "Check microphone permission or try again.\nNothing was sent. Quick Replies still work.",
+      footer: "Tap  Back     Double tap  Back",
+      icon: "mic",
+    });
+  }
+}
+el("voice-start").onclick = () => safe(() => startCurrentVoice("toggle"));
+el("voice-allow").onclick = () => { if (voiceStage === "consent") dismissVoice(true); };
+el("voice-finish").onclick = () => { if (voiceStage === "listening") void mic.stop().catch(voiceError); };
+el("voice-cancel").onclick = () => safe(() => input("back"));
 function stop() {
   running = false;
+  voiceAllowed = false;
   app.active = false;
   healthPoll.stop();
   clearTimeout(pollTimer);
   countdown?.stop();
-  safe(() => mic.cancel());
+  if (mic.busy) void mic.cancel().catch(voiceError);
+  else if (voiceStage !== "idle") dismissVoice();
 }
 window.addEventListener("pagehide", stop);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && activeVoice?.source === "browser") void mic.cancel().catch(voiceError);
+});
 safe(async () => {
   health = await api("/health");
   synthetic = health!.synthetic === true;
@@ -399,11 +527,10 @@ void (async () => {
     display = renderer;
     el("status").textContent = "G2 connected · navigate from glasses";
     bridge.onEvenHubEvent((e) => {
-      if (e.audioEvent && mic.accept(e.audioEvent.audioPcm))
-        safe(() => mic.stop());
+      if (e.audioEvent && activeVoice?.source === "glasses") mic.accept(e.audioEvent.audioPcm);
       const menuId = e.menuItemClickEvent?.itemID;
       if (menuId !== undefined) {
-        if (running && display?.visibleFrame === current && !mic.busy)
+        if (running && display?.visibleFrame === current && !mic.busy && voiceStage === "idle")
           safe(() => app.selectShortcut(menuId));
         return;
       }
@@ -431,17 +558,17 @@ void (async () => {
         return;
       }
       if (type === OsEventTypeList.FOREGROUND_EXIT_EVENT) {
-        // A system menu or exit dialog closed; only SYSTEM_EXIT stops the app.
+        if (mic.busy) void mic.cancel().catch(voiceError);
         return;
       }
       if (!running) return;
       if (type === OsEventTypeList.LONG_PRESS_RELEASE_EVENT) {
-        if (mic.mode === "hold") safe(() => mic.stop());
+        if (mic.mode === "hold") void mic.stop().catch(voiceError);
         return;
       }
       if (display?.visibleFrame !== current && !mic.busy) return;
       if (type === OsEventTypeList.LONG_PRESS_EVENT) {
-        safe(startVoice);
+        safe(() => startCurrentVoice("hold"));
         return;
       }
       if (type === OsEventTypeList.DOUBLE_CLICK_EVENT)
@@ -463,6 +590,8 @@ void (async () => {
     render(current);
     console.log("GLASSES_READY");
   } catch {
+    bridge = undefined;
+    renderVoiceControls();
     el("status").textContent =
       "Preview · open in Even Hub for glasses controls";
   }

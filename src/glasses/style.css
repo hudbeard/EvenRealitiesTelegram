@@ -147,6 +147,29 @@ small {
   font-size: 12px;
   line-height: 1.8;
 }
+.voice-panel {
+  background: #18251b;
+  border: 1px solid #3c533d;
+  border-radius: 12px;
+  padding: 12px 16px;
+  text-align: center;
+}
+.voice-panel p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #b9cbb8;
+}
+.voice-panel button {
+  font-size: 14px;
+  margin: 10px 3px 0;
+  min-height: 44px;
+}
+#voice-start, #voice-finish, #voice-allow {
+  background: #c4ee99;
+  color: #18251b;
+  font-weight: 700;
+}
 details {
   margin-top: 40px;
   border-top: 1px solid #304130;

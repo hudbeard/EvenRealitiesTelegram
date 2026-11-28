@@ -1,0 +1,19 @@
+{
+  "simulator": "official EvenHub 0.9.5",
+  "inputDevice": "none on this host",
+  "events": [
+    "long_press",
+    "long_press_release",
+    "double_click",
+    "click"
+  ],
+  "passed": [
+    "hold opens consent",
+    "release does not opt in",
+    "double tap declines",
+    "opt-in does not open microphone",
+    "second hold attempts microphone",
+    "no-device notice returns to inbox"
+  ],
+  "transcription": "not exercised in simulator; see browser smoke"
+}

@@ -18,6 +18,7 @@ export type Frame = {
   shortcuts?: { id: number; label: string }[];
 };
 export type Input = "up" | "down" | "tap" | "back";
+export type VoiceIntent = { purpose: GlassesApp["inputPurpose"]; prepare: () => void };
 export type Request = (path: string, body?: unknown) => Promise<any>;
 type Row = {
   label: string;
@@ -131,7 +132,9 @@ export class GlassesApp {
   menu?: Menu;
   busy = false;
   synthetic = false;
+  publicPreview = false;
   voiceEnabled = false;
+  dictationMaxSeconds = 30;
   replyIdeasEnabled = false;
   active = true;
   chats: Chat[] = [];
@@ -183,7 +186,7 @@ export class GlassesApp {
     public api: Request,
     public changed: (frame: Frame) => void,
     public exit: () => Promise<void> = async () => {},
-    public record: () => Promise<void> = async () => {},
+    public record: (intent: VoiceIntent) => Promise<void> = async () => {},
   ) {}
   emit(frame: Frame) {
     this.frame = frame;
@@ -259,7 +262,11 @@ export class GlassesApp {
   async start() {
     const h = await this.api("/health");
     this.synthetic = h.synthetic;
-    this.voiceEnabled = h.voiceEnabled;
+    this.publicPreview = h.synthetic === true && (h.publicDictation === true || h.publicPreview === true);
+    this.voiceEnabled = h.voiceEnabled === true;
+    const seconds = h.dictationMaxSeconds;
+    this.dictationMaxSeconds = Number.isInteger(seconds) && seconds > 0 && seconds <= 30
+      ? seconds : this.publicPreview ? 10 : 30;
     this.replyIdeasEnabled = h.replyIdeasEnabled === true;
     await this.home();
   }
@@ -637,17 +644,20 @@ export class GlassesApp {
   }
   async startSearch(purpose: "chats" | "messages") {
     if (!this.voiceEnabled) return;
-    this.inputPurpose = purpose;
-    if (purpose === "chats") this.setChatSearchOrigin();
-    if (purpose === "messages" && !this.query)
-      this.searchOrigin = this.messages[this.messageIndex]?.id;
-    await this.record();
+    await this.record({
+      purpose,
+      prepare: () => {
+        this.inputPurpose = purpose;
+        if (purpose === "chats") this.setChatSearchOrigin();
+        if (purpose === "messages" && !this.query)
+          this.searchOrigin = this.messages[this.messageIndex]?.id;
+      },
+    });
   }
   async dictateNew() {
     if (!this.chat || this.chat.kind === "channel" || !this.voiceEnabled)
       return;
-    this.setComposeTarget();
-    await this.record();
+    await this.record({ purpose: "compose", prepare: () => this.setComposeTarget() });
   }
   async selectShortcut(id: number) {
     if (
@@ -701,8 +711,10 @@ export class GlassesApp {
           this.connection();
           break;
         case 11:
-          this.inputPurpose = "compose";
-          await this.record();
+          await this.record({
+            purpose: "compose",
+            prepare: () => { this.inputPurpose = "compose"; },
+          });
           break;
       }
     } finally {
@@ -756,7 +768,7 @@ export class GlassesApp {
       shortcuts:
         this.voiceEnabled &&
         this.readIcon === "send" &&
-        this.readAction === "Send now"
+        (this.pending?.kind === "send" || this.pending?.kind === "reply")
           ? [shortcut.redictate]
           : [],
       footer:
@@ -765,7 +777,7 @@ export class GlassesApp {
           : "Tap  " +
             this.readAction +
             "     Double tap  " +
-            (this.readAction === "Send now" && this.voiceEnabled
+            (this.voiceEnabled && this.readIcon === "send" && (this.pending?.kind === "send" || this.pending?.kind === "reply")
               ? "Back · Hold  Dictate again"
               : "Back"),
     });
@@ -867,7 +879,7 @@ export class GlassesApp {
                 ? [
                     {
                       label: "Dictate new message",
-                      detail: "Send without a reply link.",
+                      detail: "Draft without a reply link.",
                       run: () => this.dictateNew(),
                     },
                   ]
@@ -1062,7 +1074,7 @@ export class GlassesApp {
     this.stageAction(this.replyAction(choice.text), quick.source.revision);
     if (arm) this.actionGuardUntil = this.now() + 1000;
     this.emit({
-      title: "Send · " + this.chat!.title,
+      title: (this.publicPreview ? "Draft · " : "Send · ") + this.chat!.title,
       icon: "send",
       badge:
         (choice.ai ? "AI " : "") +
@@ -1080,9 +1092,11 @@ export class GlassesApp {
       footer:
         lines.length > 5
           ? "Swipe  Ideas     Tap  Review     Double tap  Back"
-          : this.voiceEnabled
-            ? "Swipe  Ideas    Tap  Send now    Hold  Dictate"
-            : "Swipe  Ideas     Tap  Send now     Double tap  Back",
+          : this.publicPreview
+            ? "Swipe  Ideas     Tap  Close preview"
+            : this.voiceEnabled
+              ? "Swipe  Ideas    Tap  Send now    Hold  Dictate"
+              : "Swipe  Ideas     Tap  Send now     Double tap  Back",
       shortcuts: [shortcut.messageActions],
     });
   }
@@ -1142,12 +1156,9 @@ export class GlassesApp {
     this.stageAction(action, revision);
     const destination =
       action.kind === "save" ? "Saved Messages" : this.chat!.title;
-    const actionLabel =
-      action.kind === "react"
-        ? "React"
-        : action.kind === "save"
-          ? "Save"
-          : "Send";
+    const actionLabel = this.publicPreview
+      ? (action.kind === "send" || action.kind === "reply" ? "Draft" : "Preview")
+      : action.kind === "react" ? "React" : action.kind === "save" ? "Save" : "Send";
     const source = this.reply?.id === action.messageId ? this.reply : undefined;
     const quote = source?.text.replace(/\s+/g, " ");
     const reaction =
@@ -1165,17 +1176,21 @@ export class GlassesApp {
       () => this.send(cancel),
       cancel,
       {
-        badge: this.synthetic ? "DEMO" : "REVIEW",
+        badge: this.publicPreview ? "PREVIEW" : this.synthetic ? "DEMO" : "REVIEW",
         context: source
           ? short("Re " + source.sender + ": " + quote, 41)
           : "New message",
-        action: actionLabel === "Send" ? "Send now" : actionLabel + " now",
+        action: this.publicPreview ? "Close preview" : actionLabel + " now",
       },
     );
     // The tap that opened review must not also confirm it.
     this.actionGuardUntil = this.now() + 1000;
   }
   async send(cancel: Back = () => this.thread()) {
+    if (this.publicPreview) {
+      await cancel();
+      return;
+    }
     const action = this.pending!;
     let result;
     try {
@@ -1352,7 +1367,7 @@ export class GlassesApp {
           run: () =>
             this.notice(
               "GLASSES CONTROLS",
-              "Swipe to move. Tap to open.\nHold a message to dictate a reply.\nHold in Chats to find a chat.\nDouble tap to go back.\nTap then hold for shortcuts.",
+              "Swipe to move. Tap to open.\nHold a message to dictate a reply.\nHold in Chats to find a chat.\nRelease to finish. Double tap cancels.\nTap then hold for shortcuts.",
               () => this.connection(1),
             ),
         },
@@ -1421,6 +1436,10 @@ export class GlassesApp {
         } else if (event === "tap") {
           // The tap that opened this screen must not also send.
           if (this.now() < this.actionGuardUntil) return;
+          if (this.publicPreview && wrap(quick.choices[quick.index].text).length <= 5) {
+            await this.thread();
+            return;
+          }
           await this.confirmQuickReply();
         } else {
           quick.index =

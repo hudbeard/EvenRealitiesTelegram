@@ -1,6 +1,6 @@
 # Fieldline demo walkthrough
 
-The recorded simulator walkthrough is synthetic. It covers blank gesture capture, replies with review and cancellation, inline receipts, native shortcuts, save and reaction. This documentation update did not re-run the simulator; G2 hardware and real Telegram were not used.
+The recorded simulator walkthrough is synthetic. It covers blank gesture capture, replies with review and cancellation, inline receipts, native shortcuts, save and reaction. The separate [dictation checks](docs/dictation-verification.md) verify the official simulator gestures and a browser recording with synthetic audio; they do not use G2 hardware or real Telegram.
 
 ## Setup
 
@@ -27,6 +27,7 @@ In demo mode the glasses page pairs itself on boot (and again after an expired d
 - **Inbox density:** rows read `● Maya · 1`, `● Build night · 2`, `Design team`; the preview reads `DM · 1 unread · 10m`.
 - **Read and move on:** open Maya; the message is marked read and the dot clears. Swipe past the last message to land in Build night on its first unread; swipe again for the second; past the end, "You’re caught up" (Tap Inbox, Double tap back).
 - **Reply with review:** open Maya, tap the message: the review screen ("Send · Maya") shows a suggested reply; swipe for others, then **Tap Send now**. A tap within 1 second of opening review is ignored, so the tap that opened it cannot send. Double tap goes back without sending.
+- **Optional dictation:** if the demo server has speech enabled, hold on Maya's message, or click **Dictate with this device** in a normal browser. Choose **Allow** and start again; the allow step does not record. Double tap or choose **Cancel dictation** to discard a recording before upload. A completed recording opens a draft for review; the public dictation preview has no send action.
 - **Catch-up:** rows read `Build night · change`, `Maya · reply`; a card is one page and Tap opens the source message.
 - **Offline:** if the server stops answering, quick probes give up after 3 s and reads after 15 s with "Can't reach your server. Nothing was sent."; a send that times out shows "DELIVERY UNVERIFIED" instead of claiming nothing was sent.
 - **Exit:** Double tap on Chats shows "EXIT FIELDLINE?". Tap exits; Double tap goes back to Chats.

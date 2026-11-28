@@ -2,5 +2,8 @@
   "dependencies": {
     "@evenrealities/evenhub-cli": "0.2.0",
     "@evenrealities/evenhub-simulator": "0.9.5"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1"
   }
 }
