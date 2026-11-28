@@ -56,9 +56,9 @@ Real Telegram sign-in and physical G2 pairing remain unverified; tests use fake 
 
 ## Dictation and reply ideas
 
-Set `STT_API_URL` to a Whisper-compatible transcription URL. The optional `STT_API_KEY` and `STT_MODEL` live on the server.
+Dictation is opt-in per app session. On G2, hold on a message and release to finish. In the HTTPS browser mirror or on localhost, choose **Dictate with this device**, then **Finish recording**. The first attempt shows the audio disclosure; allowing dictation does not turn on the microphone until you start again. Cancel before finishing to discard the clip without uploading it. Cancel after finishing to discard the result locally. Private sending still needs a separate confirmation; the public voice preview only makes drafts. Quick replies work without a microphone.
 
-On G2, hold on a message to dictate a reply or hold in Chats to search. In the HTTPS browser mirror (or on localhost), choose **Dictate with this device**. The first attempt explains that completed clips go to the Fieldline server and may use its configured speech service. Allowing dictation applies only to this app session and does not start the microphone; hold or choose Dictate again. Release on G2 or choose **Finish recording** in the browser. Cancel before finishing to discard the clip without uploading it. After finishing, cancel discards the result locally; it cannot recall audio already sent to the server. Dictation itself never sends anything to Telegram. Review before confirming a private send; the public dictation preview is draft-only. Quick replies remain available with no microphone.
+For local or private use, [set up offline whisper.cpp](deploy/preview/DICTATION.md) or set `STT_API_URL` to a Whisper-compatible transcription URL. The optional `STT_API_KEY` and `STT_MODEL` live on the server. See [dictation verification](docs/dictation-verification.md) for the simulator and browser checks.
 
 [Dictation test commands and evidence](docs/dictation-verification.md)
 
