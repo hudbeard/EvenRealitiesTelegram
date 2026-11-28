@@ -343,7 +343,7 @@ test("ux must4: inbox rows show count, short kind and relative time within the l
   try {
     await h.app.start();
     const rows = h.app.frame.split!.rows;
-    assert.deepEqual(rows, ["● Maya · 1", "● Build night · 2", "Design team"]);
+    assert.deepEqual(rows, ["● Maya · 1", "● Build night · 2", "Design team", "Saved Messages", "Catch-up"]);
     assert.equal(h.app.frame.split!.heading, "DM · 1 unread · 10m");
     assert.equal(h.app.frame.split!.detail, "Can you bring the prototype too?");
     await h.app.input("down");

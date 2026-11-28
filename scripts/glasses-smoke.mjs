@@ -52,16 +52,20 @@ const history = async (id) =>
     )
   ).messages;
 
-async function frame() {
+async function frame(wait = false) {
+  for (let i = 0; i < (wait ? 30 : 1); i++) {
+    const value = await lastFrame();
+    if (value) return value;
+    if (wait) await delay(200);
+  }
+  assert.fail("No synthetic glasses frames. Start a fresh simulator on the demo URL.");
+}
+async function lastFrame() {
   const logs = await request(sim + "/api/console");
   const last = logs.entries
     .filter((entry) => entry.message.startsWith("GLASSES_FRAME "))
     .at(-1);
-  assert(
-    last,
-    "No synthetic glasses frames. Start a fresh simulator on the demo URL.",
-  );
-  return JSON.parse(last.message.slice("GLASSES_FRAME ".length));
+  return last && JSON.parse(last.message.slice("GLASSES_FRAME ".length));
 }
 async function gesture(action) {
   await request(sim + "/api/input", { action });
@@ -85,23 +89,25 @@ async function confirmReviewed() {
 function focusedRow(current) {
   return current.split.rows[current.split.index];
 }
-async function choose(label) {
+async function focus(label) {
   for (let i = 0; i < 130; i++) {
     const current = await frame();
     assert(
       current.split,
       "Expected a split menu at " + current.title + " when choosing " + label,
     );
-    if (current.split.rows[current.split.index]?.replace(/^● /, "").replace(/ · \d+\+?$/, "") === label) {
-      await tap();
+    if (focusedRow(current)?.replace(/^● /, "").replace(/ · \d+\+?$/, "") === label)
       return;
-    }
     const next = await gesture("down");
     if (next.badge === current.badge && next.body === current.body) break;
   }
   throw Error(
     "Could not focus “" + label + "” in " + JSON.stringify(await frame()),
   );
+}
+async function choose(label) {
+  await focus(label);
+  await tap();
 }
 async function shortcut(label) {
   const offset =
@@ -113,10 +119,11 @@ async function shortcut(label) {
   await tap();
 }
 let count = 0;
-async function shot(name) {
+async function shot(name, check) {
   const response = await fetch(sim + "/api/screenshot/glasses");
   assert(response.ok);
-  const png = await sharp(Buffer.from(await response.arrayBuffer()))
+  const raw = Buffer.from(await response.arrayBuffer());
+  const png = await sharp(raw)
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
@@ -124,6 +131,16 @@ async function shot(name) {
   assert.equal(png.info.height, 288);
   const lit = png.data.filter((byte, i) => i % 4 === 3 && byte).length;
   assert(lit > 100, "Blank screen: " + name);
+  check?.((x, y, width, height) => {
+    let count = 0;
+    for (let row = y; row < y + height; row++) {
+      for (let col = x; col < x + width; col++) {
+        if (png.data[(row * png.info.width + col) * 4 + 3] > 0) count++;
+      }
+    }
+    return count;
+  });
+  await writeFile("artifacts/glasses/" + name + ".raw.png", raw);
   await sharp(png.data, { raw: png.info })
     .flatten({ background: "#07140c" })
     .png()
@@ -141,7 +158,7 @@ function isExpiredBootDialogs401(entry) {
 // The synthetic demo auto-pairs on boot (and after a stale-token 401), so
 // the opening should become Chats on its own. Older builds showed Welcome
 // or "Display session expired. Tap to pair again."; the taps below cover that.
-let opening = await frame();
+let opening = await frame(true);
 for (let i = 0; i < 15 && opening.title !== "Chats"; i++) {
   await new Promise((resolve) => setTimeout(resolve, 200));
   opening = await frame();
@@ -161,11 +178,22 @@ assert.equal(
   "Start a fresh simulator at Chats.",
 );
 assert.equal((await frame()).badge, "DEMO");
-assert.match(focusedRow(await frame()), /^● Maya · 1$|^Maya$/);
-await shot("01-inbox");
+assert.match(focusedRow(await frame()), /^● Maya · 1$/);
+assert.equal((await frame()).split.summary, "3 unread");
+assert.equal((await frame()).split.rows.length, 5);
+await shot("01-inbox", (litIn) => {
+  for (let i = 0; i < 5; i++) {
+    assert(litIn(35, 59 + 27 * i, 199, 27) > 35, "Missing rail row " + (i + 1));
+  }
+  assert(litIn(388, 14, 160, 23) > 70, "Missing demo/unread badge");
+  assert(litIn(255, 97, 290, 52) > 120, "Missing preview excerpt");
+});
 await gesture("down");
 assert.match(focusedRow(await frame()), /Build night/);
-await shot("02-inbox-scrolled");
+await shot("02-inbox-scrolled", (litIn) => {
+  assert(litIn(12, 86, 19, 27) > 30, "Cursor did not move on swipe");
+  assert(litIn(12, 59, 19, 27) === 0, "Old cursor remains visible");
+});
 await gesture("up");
 assert.match(focusedRow(await frame()), /^● Maya · 1$|^Maya$/);
 const scrolls = (await request(sim + "/api/console")).entries.filter(
@@ -198,7 +226,10 @@ if (process.env.EXPECT_REPLY_IDEAS === "1") {
   assert.match((await frame()).badge, /^AI /);
   assert.equal(first, "Which prototype should I bring?");
 }
-await shot("04-quick-reply");
+await shot("04-quick-reply", (litIn) => {
+  assert(litIn(12, 253, 200, 35) > 100, "Missing primary Send affordance");
+  assert(litIn(224, 253, 330, 35) > 80, "Missing secondary review gestures");
+});
 await gesture("down");
 const chosen = (await frame()).body;
 assert.notEqual(chosen, first);
@@ -260,6 +291,20 @@ await back();
 await shortcut("Settings");
 await choose("Controls");
 await shot("11-controls");
+await back();
+await back();
+await shortcut("Open catch-up");
+assert.equal((await frame()).title, "Catch-up");
+// Build night's update was marked read above; the commitment still has a source.
+await focus("Design team · to-do");
+await shot("12-catchup");
+await tap();
+assert.match((await frame()).context, /Design team/);
+assert.match((await frame()).footer, /Open message/);
+await shot("13-catchup-card");
+await tap();
+assert.equal((await frame()).title, "Design team");
+assert.match((await frame()).body, /send the working build/);
 
 const entries = (await request(sim + "/api/console")).entries;
 const boot401 = entries.filter(isExpiredBootDialogs401);
@@ -271,8 +316,15 @@ assert.ok(
   "unexpected extra 401 on /api/glasses/dialogs after boot",
 );
 assert.deepEqual(errors, []);
-console.log(
-  "PASS: " +
+const result = "PASS: " +
     count +
-    " framebuffers, blank gesture capture, two-tap exact reply, cancellation, inline receipt, native shortcuts, save and reaction.",
-);
+    " framebuffers; five rendered rows and moving cursor; exact reply, cancellation, inline receipt; shortcuts, save, reaction, and Catch-up source.";
+await writeFile("artifacts/glasses/report.json", JSON.stringify({
+  source: "official Even Hub simulator automation",
+  synthetic: true,
+  physicalDevice: false,
+  framebuffer: { width: 576, height: 288, count },
+  unexpectedConsoleErrors: errors.length,
+  result,
+}, null, 2) + "\n");
+console.log(result);

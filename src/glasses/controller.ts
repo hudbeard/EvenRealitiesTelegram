@@ -13,7 +13,7 @@ export type Frame = {
   icon: string;
   badge?: string;
   context?: string;
-  split?: { rows: string[]; index: number; heading: string; detail: string };
+  split?: { rows: string[]; index: number; heading: string; detail: string; summary?: string };
   native?: string[];
   shortcuts?: { id: number; label: string }[];
 };
@@ -32,10 +32,12 @@ type Menu = {
   icon: string;
   rows: Row[];
   index: number;
+  start: number;
   back: Back;
   native: boolean;
   context?: string;
   badge?: string;
+  summary?: string;
   footer?: string;
 };
 export { wrap } from "./text.js";
@@ -193,7 +195,7 @@ export class GlassesApp {
     rows: Row[],
     back: () => void | Promise<void>,
     index = 0,
-    style: Pick<Menu, "context" | "badge" | "footer"> & {
+    style: Pick<Menu, "context" | "badge" | "summary" | "footer"> & {
       native?: boolean;
     } = {},
   ) {
@@ -203,6 +205,7 @@ export class GlassesApp {
       icon,
       rows,
       index: Math.min(index, Math.max(0, rows.length - 1)),
+      start: 0,
       back,
       ...style,
       native: style.native ?? false,
@@ -211,8 +214,11 @@ export class GlassesApp {
   }
   drawMenu() {
     const menu = this.menu!;
-    const visibleCount = 3;
-    const start = Math.floor(menu.index / visibleCount) * visibleCount;
+    const visibleCount = menu.context ? 4 : 5;
+    const start = (menu.start = Math.min(
+      Math.max(0, menu.rows.length - visibleCount),
+      Math.max(menu.index - visibleCount + 1, Math.min(menu.start, menu.index)),
+    ));
     const rows = menu.rows.slice(start, start + visibleCount);
     const selected = menu.rows[menu.index];
     const shortcuts =
@@ -244,6 +250,7 @@ export class GlassesApp {
             index: menu.index - start,
             heading: selected?.preview ?? selected?.label ?? "No items",
             detail: selected?.detail ?? "",
+            summary: menu.summary,
           },
       native: menu.native ? menu.rows.map((row) => row.label) : undefined,
       shortcuts,
@@ -368,6 +375,9 @@ export class GlassesApp {
         matches.findIndex((chat) => chat.id === focusId),
       ),
       {
+        summary: this.synthetic && !filter && !unreadOnly
+          ? (unreadBadge(this.chats)?.split(" ")[0] ?? "0") + " unread"
+          : undefined,
         badge: this.synthetic
           ? "DEMO"
           : !filter && !unreadOnly
@@ -1251,7 +1261,7 @@ export class GlassesApp {
             " · " + (c.kind === "commitment" ? "to-do" : c.kind),
             188,
           ),
-          detail: c.title,
+          detail: c.evidence[0].quote.replace(/\s+/g, " "),
           run: async () => {
             const e = c.evidence[0],
               chat = this.chats.find((c) => c.id === e.chatId);
@@ -1259,7 +1269,7 @@ export class GlassesApp {
             // so Tap goes straight to the source message.
             if (chat)
               this.read(
-                c.title,
+                c.kind === "commitment" ? "Your commitment" : c.title,
                 clampLines(c.why + "\n\n“" + e.quote + "”", 5),
                 "spark",
                 () =>
@@ -1462,10 +1472,14 @@ export class GlassesApp {
           await this.onRead();
         }
         else {
+          const oldPage = this.page;
           this.page = Math.max(
             0,
             Math.min(max, this.page + (event === "up" ? -1 : 1)),
           );
+          // Advancing onto the confirmation page is not itself confirmation.
+          if (oldPage !== this.page && this.page === max && this.readIcon === "send")
+            this.actionGuardUntil = this.now() + 1000;
           this.drawRead();
         }
       }

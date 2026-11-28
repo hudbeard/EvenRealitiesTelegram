@@ -5,28 +5,28 @@ import sharp from "sharp";
 const scenes = [
   [
     "01-inbox",
-    "Open straight to chats.",
-    "Unread conversations come first, with a preview beside the selected chat.",
+    "Five rows. One glance.",
+    "Unread chats rise to the top. See the total, chat type, time, and message preview without opening the chat.",
   ],
   [
     "02-inbox-scrolled",
-    "Swipe through chats without moving the top row.",
-    "A blank layer captures swipes while the visible rows stay in place.",
+    "Swipe to move the cursor, not the whole screen.",
+    "The five-row rail stays in place until the cursor reaches its edge.",
   ],
   [
     "03-thread",
     "One tap opens the conversation.",
-    "Tap the message for reply ideas or hold to dictate directly.",
+    "Read the message with its sender and position. Tap again for reply ideas.",
   ],
   [
     "04-quick-reply",
     "The first tap opens a ready-to-send reply.",
-    "Model suggestions are shown here using a local fixture and synthetic chats.",
+    "See who will receive the reply, what it refers to, and exactly what will be sent.",
   ],
   [
     "05-second-idea",
     "Swipe to read another reply.",
-    "The same card shows the source and the exact outgoing text.",
+    "The Send action stays separate from swipe and back. Opening review never sends anything.",
   ],
   [
     "06-inline-receipt",
@@ -36,7 +36,7 @@ const scenes = [
   [
     "07-shortcuts",
     "Jump to actions from the native menu.",
-    "Find in chat, dictate a new message, or skip directly to the next unread chat.",
+    "Open message actions, skip to the next unread chat, or return to the inbox.",
   ],
   [
     "08-saved",
@@ -55,14 +55,24 @@ const scenes = [
   ],
   [
     "11-controls",
-    "Hold to speak, release to review.",
-    "Voice search opens results directly. Dictated messages wait for a send tap.",
+    "Controls are available on the glasses.",
+    "The same gestures move through chats, messages, suggestions, and settings.",
+  ],
+  [
+    "12-catchup",
+    "Catch up on what changed.",
+    "Review changes, open questions, and commitments from the chats you choose.",
+  ],
+  [
+    "13-catchup-card",
+    "Check the source, not just the summary.",
+    "Each card quotes the source and opens the exact message on tap.",
   ],
 ];
 const escape = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
 await mkdir("docs/media", { recursive: true });
 const ff = spawn(
-  process.env.FFMPEG_PATH ?? "C:/ffmpeg/bin/ffmpeg.exe",
+  process.env.FFMPEG_PATH ?? "ffmpeg",
   [
     "-y",
     "-loglevel",
@@ -72,7 +82,7 @@ const ff = spawn(
     "-vcodec",
     "png",
     "-framerate",
-    "1",
+    "24",
     "-i",
     "pipe:0",
     "-c:v",
@@ -91,6 +101,8 @@ const ff = spawn(
 );
 let error = "";
 ff.stderr.on("data", (b) => (error += b));
+const duration = 5;
+const encoded = once(ff, "exit");
 for (const [i, [name, title, caption]] of scenes.entries()) {
   const bg = Buffer.from(
     '<svg width="1280" height="720"><rect width="1280" height="720" fill="#101711"/><text x="64" y="54" font-family="Arial" font-size="20" fill="#c4ee99" letter-spacing="4">FIELDLINE / TELEGRAM ON G2</text><text x="1216" y="54" text-anchor="end" font-family="Arial" font-size="12" fill="#a5b1a4">SYNTHETIC DEMO</text><text x="64" y="108" font-family="Arial" font-size="29" fill="#edf4e8">' +
@@ -112,11 +124,11 @@ for (const [i, [name, title, caption]] of scenes.entries()) {
     .composite([{ input: screen, left: 208, top: 152 }])
     .png()
     .toBuffer();
-  for (let j = 0; j < 8; j++)
+  for (let j = 0; j < 24 * duration; j++)
     if (!ff.stdin.write(frame)) await once(ff.stdin, "drain");
 }
 ff.stdin.end();
-const [code] = await once(ff, "exit");
+const [code] = await encoded;
 if (code !== 0) throw Error(error);
 await writeFile(
   "docs/evidence/glasses-demo.json",
@@ -125,7 +137,7 @@ await writeFile(
       source: "official Even Hub simulator framebuffer captures",
       synthetic: true,
       liveTelegram: false,
-      durationSeconds: scenes.length * 8,
+      durationSeconds: scenes.length * duration,
       scenes,
     },
     null,
@@ -133,5 +145,5 @@ await writeFile(
   ) + "\n",
 );
 console.log(
-  "Rendered " + scenes.length * 8 + "-second glasses capture walkthrough.",
+  "Rendered " + scenes.length * duration + "-second glasses capture walkthrough.",
 );

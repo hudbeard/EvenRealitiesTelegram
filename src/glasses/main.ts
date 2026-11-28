@@ -5,7 +5,8 @@ import {
   type EvenAppBridge,
 } from "@evenrealities/even_hub_sdk";
 import { GlassesApp, type Frame, type Input } from "./controller.js";
-import { GlassesDisplay } from "./display.js";
+import { GlassesDisplay, displayBadge, displayFooter } from "./display.js";
+import { clampLines } from "./text.js";
 import { GlassesMicrophone, type VoiceMode } from "./voice.js";
 import { PairingCountdown, formatRemaining } from "./pairing.js";
 import { requestTimeout, offlineMessage } from "./net.js";
@@ -76,11 +77,12 @@ async function api(path: string, body?: unknown) {
 function render(frame: Frame) {
   current = frame;
   el("title").textContent = frame.title;
-  el("badge").textContent = frame.badge ?? "";
+  el("badge").textContent = displayBadge(frame);
   el("context").textContent = frame.context ?? "";
   el("context").hidden = !frame.context;
   el("body").hidden = !!frame.split;
   el("body").textContent = frame.body;
+  el("body").classList.toggle("review", frame.icon === "send");
   el("split").hidden = !frame.split;
   if (frame.split) {
     const split = frame.split;
@@ -88,14 +90,20 @@ function render(frame: Frame) {
       ...split.rows.map((label, index) => {
         const row = document.createElement("div");
         row.classList.toggle("focused", index === split.index);
-        row.textContent = (index === split.index ? "▶ " : "") + label;
+        const cursor = document.createElement("span");
+        cursor.setAttribute("aria-hidden", "true");
+        cursor.textContent = index === split.index ? "▶" : "";
+        row.append(cursor, label);
         return row;
       }),
     );
     el("preview-title").textContent = split.heading;
-    el("preview-detail").textContent = split.detail;
+    el("preview-detail").textContent = clampLines(split.detail, frame.context ? 3 : 4, 286);
   }
-  el("footer").textContent = frame.footer;
+  const [primary, hints] = displayFooter(frame);
+  const action = document.createElement(frame.icon === "send" ? "strong" : "span");
+  action.textContent = primary;
+  el("footer").replaceChildren(action, hints ? "  ·  " + hints : "");
   (el("screen-icon") as HTMLImageElement).src =
     "./g2/icons/" + frame.icon + ".png";
   if (synthetic) console.log("GLASSES_FRAME", JSON.stringify(frame));
