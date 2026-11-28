@@ -102,7 +102,7 @@ type PairApi = (path: string, body?: unknown) => Promise<any>;
 /**
  * Only the synthetic demo server is ever auto-paired. A live server needs
  * the wearer's six-digit code approved from the server terminal (and its
- * /api/pair/approve rejects requests without the local approval key).
+ * display listener does not expose live approval).
  */
 export function canAutoPair(health: Health | undefined) {
   return health?.synthetic === true && health?.mode === "personal-demo";
@@ -123,7 +123,7 @@ export async function autoPairSynthetic(
   const p = await api("/pair", {});
   const approved = await api("/pair/approve", { code: p.code });
   if (approved?.approved !== true) return false;
-  const r = await api("/pair/" + p.id);
+  const r = await api("/pair/status", { id: p.id });
   if (typeof r?.token !== "string" || !r.token) return false;
   session.pairId = "";
   session.pairCode = "";

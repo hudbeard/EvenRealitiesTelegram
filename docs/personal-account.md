@@ -55,7 +55,7 @@ Set `STT_API_URL` to your transcription endpoint, with optional `STT_API_KEY` an
 
 ## Package
 
-Set `FIELDLINE_APP=personal` before `npm run pack`. Optionally set `FIELDLINE_BACKEND_URL` to a reachable HTTPS origin; otherwise the generated package uses the local simulator backend. Set `PERSONAL_ORIGIN` to the actual WebView origin, or explicitly `*` for bearer-authenticated packaged requests. A phone cannot use the desktop's localhost as its backend. Public device deployment has not been verified.
+Set `FIELDLINE_BACKEND_URL` to the reachable HTTPS display API before `npm run pack`. Set `PERSONAL_ORIGIN` to the browser/WebView origin accepted by CORS; `*` is allowed only in synthetic modes. Follow [account linking and deployment](account-linking.md) for live mode and hosted demo instructions. A phone cannot use the desktop's localhost as its backend.
 
 ## Library and verification limits
 

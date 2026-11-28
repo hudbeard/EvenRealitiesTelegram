@@ -1,30 +1,17 @@
-# Submission draft — owner login and final entry still required
+# DoraHacks submission copy
 
-## Fieldline — Telegram on G2
+**Project:** Fieldline — Telegram on G2
+**Track:** Messaging & News
+**Deadline:** November 29, 2026, 19:59 UTC (1:59 p.m. Central)
 
-Track: Messaging & News.
+Most chats don’t need a phone screen. Fieldline puts Telegram’s unread inbox on Even Realities G2: swipe to preview five conversations, tap to read, and review the exact text before sending a reply. Catch-up surfaces plan changes, questions, and commitments, with a direct jump to the message each card came from.
 
-Fieldline makes G2 the main interface to your personal Telegram account. Browse conversations and unread counts, read message threads and reply context, swipe suggested replies or dictate, review exact text, and send as yourself. React, forward to Saved Messages, search history and manage catch-up chats entirely from G2. The phone hosts Even Hub and supports account setup; a separate backend owns the Telegram session and API.
+Even Hub runs the app in the phone WebView. A separate private backend holds the Telegram session. The user links their account using Telegram’s MTProto device authorization, then explicitly approves the glasses with a short-lived pairing code. No Telegram secrets go to the glasses. Fieldline does not send automatically and does not retry an uncertain send behind the user’s back.
 
-The distinctive catch-up view answers “what changed while I was away?” using source-linked plan changes, replies, unread questions and your own stated commitments. It opens the underlying conversation before action. It does not invent commitments or automatically send decisions.
+**Source:** https://github.com/hudbeard/EvenRealitiesTelegram
+**Video:** [65-second official-simulator walkthrough](media/fieldline-glasses-demo.mp4), with synthetic data.
+**Judge instructions:** [HACKATHON.md](../HACKATHON.md). The full local simulator demo needs no account or hardware.
 
-Not affiliated with Telegram or Even Realities.
+**Disclosure:** Application implementation began on November 23, 2026. Before that, the repository contained preparation documents, the pinned simulator and CLI tooling, and `.gitignore`; see the [README disclosure](../README.md#build-period-disclosure). The walkthrough uses the official simulator; physical G2/R1, live Telegram delivery, and live speech are not verified. Fieldline is not affiliated with Telegram or Even Realities.
 
-Public source: https://github.com/hudbeard/EvenRealitiesTelegram
-
-Glasses-first video (88 seconds; official simulator captures with captions; synthetic data; recorded Nov 24, **to be re-recorded** on this build): https://raw.githubusercontent.com/hudbeard/EvenRealitiesTelegram/main/docs/media/fieldline-glasses-demo.mp4
-
-The README hero and stills (`docs/media/glasses-home.png`, `glasses-inbox.png`, `glasses-review.png`) are also from Nov 24 and are **to be re-recorded**: https://github.com/hudbeard/EvenRealitiesTelegram/tree/main/docs/media
-
-The primary entrypoint is glasses.html (version 0.5.0). The previous bot and personal companion videos are historical prototypes. New glasses-first simulator captures document browsing, composition/cancellation, confirmed reply, model-backed quick replies and Saved Messages using glasses controls. All published demonstration data is synthetic.
-
-## Verification and remaining work
-
-- Source implementation and 82 automated tests cover the standalone controller, personal API and Telegram sign-in (mocked Telegram); frontend/server builds pass. Sign-in has not been verified against real Telegram or on hardware.
-- Official simulator gestures and simulator framebuffers verify the glasses-only journey.
-- A deployable server image recipe, production server build and package entrypoint are provided.
-- Owner still needs to log into Telegram locally and verify a real message/reaction/save receipt.
-- Hosted HTTPS backend, physical device test and live speech endpoint remain unverified.
-- Final DoraHacks login, eligibility/team details, video URL acceptance and submission remain outstanding.
-
-Keep the README pre-build disclosure. Submit before November 29, 2026, 19:59 UTC. Do not call the hackathon complete until the entry and required links have been verified.
+Before posting: use the branch or merged commit that contains the current video; confirm the platform accepts the video URL or upload format and complete any team fields. No submission has been made by this repository.

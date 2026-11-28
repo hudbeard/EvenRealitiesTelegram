@@ -1,0 +1,12 @@
+{
+  "source": "official Even Hub simulator automation",
+  "synthetic": true,
+  "physicalDevice": false,
+  "framebuffer": {
+    "width": 576,
+    "height": 288,
+    "count": 13
+  },
+  "unexpectedConsoleErrors": 0,
+  "result": "PASS: 13 framebuffers; five rendered rows and moving cursor; exact reply, cancellation, inline receipt; shortcuts, save, reaction, and Catch-up source."
+}

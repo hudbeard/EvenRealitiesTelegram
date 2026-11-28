@@ -12,7 +12,7 @@ import {
   type EvenAppBridge,
 } from "@evenrealities/even_hub_sdk";
 import type { Frame } from "./controller.js";
-import { fitLine, wrap } from "./text.js";
+import { clampLines, fitLine } from "./text.js";
 
 function text(
   id: number,
@@ -41,7 +41,11 @@ function text(
 export function page(frame: Frame) {
   const y = frame.context ? 82 : 51;
   const height = 245 - y;
-  const badge = frame.split && frame.context ? undefined : frame.badge;
+  const badge = displayBadge(frame);
+  const badgeWidth = frame.split?.summary ? 180 : 106;
+  const badgeX = 565 - badgeWidth;
+  const titleWidth = badge ? badgeX - 54 : 518;
+  const [primary, hints] = displayFooter(frame);
   const textObject = [
     ...(!frame.native?.length
       ? [text(10, "gestures", 0, 0, 576, 288, " ", 0, { isEventCapture: 1 })]
@@ -51,14 +55,14 @@ export function page(frame: Frame) {
       "title",
       46,
       10,
-      badge ? 405 : 518,
+      titleWidth,
       34,
-      fitLine(frame.title, badge ? 400 : 510),
+      fitLine(frame.title, titleWidth - 5),
       4,
     ),
     ...(badge
       ? [
-          text(2, "badge", 459, 10, 106, 35, fitLine(badge, 95), 2, {
+          text(2, "badge", badgeX, 10, badgeWidth, 35, fitLine(badge, badgeWidth - 11), 3, {
             paddingLength: 2,
             borderWidth: 1,
             borderRadius: 5,
@@ -71,11 +75,12 @@ export function page(frame: Frame) {
       "footer",
       12,
       253,
-      552,
+      hints ? 211 : 552,
       35,
-      fitLine(frame.footer, 548),
+      fitLine(primary, hints ? 206 : 548),
       frame.icon === "send" ? 4 : 2,
     ),
+    ...(hints ? [text(11, "hints", 224, 253, 340, 35, fitLine(hints, 336), 3)] : []),
   ];
   if (frame.context) {
     textObject.push(
@@ -103,26 +108,11 @@ export function page(frame: Frame) {
     ];
   } else if (frame.split) {
     const split = frame.split;
-    const rowHeight = frame.context ? 47 : 53;
-    for (let index = 0; index < 3; index++) {
-      const selected = split.index === index;
-      const label = split.rows[index];
-      textObject.push(
-        text(
-          6 + index,
-          "row" + index,
-          12,
-          y + index * rowHeight,
-          224,
-          39,
-          label ? (selected ? "▶ " : "   ") + fitLine(label, 188) : " ",
-          selected ? 4 : 2,
-          { paddingLength: 3 },
-        ),
-      );
-    }
-    const detail = wrap(split.detail, 286).slice(0, 4);
+    const rail = split.rows.map((label, index) =>
+      (split.index === index ? "▶ " : "     ") + fitLine(label, 188),
+    );
     textObject.push(
+      text(6, "rail", 12, y + 8, 224, height - 8, rail.join("\n"), 4),
       text(
         9,
         "preview",
@@ -130,9 +120,19 @@ export function page(frame: Frame) {
         y,
         316,
         height,
-        [fitLine(split.heading, 286), ...detail].join("\n"),
-        4,
+        fitLine(split.heading, 286),
+        3,
         { paddingLength: 8, borderWidth: 1, borderRadius: 8, borderColor: 7 },
+      ),
+      text(
+        8,
+        "excerpt",
+        258,
+        y + 45,
+        292,
+        height - 51,
+        clampLines(split.detail, frame.context ? 3 : 4, 286),
+        4,
       ),
     );
   } else {
@@ -175,6 +175,24 @@ export function page(frame: Frame) {
     imageObject,
     menuObject,
   };
+}
+
+export function displayBadge(frame: Frame) {
+  return [frame.badge, frame.split?.summary].filter(Boolean).join(" · ");
+}
+
+export function displayFooter(frame: Frame) {
+  const parts = frame.footer
+    .split(/ {3,}| · (?=Hold {2})/)
+    .map((part) => part.trim().replace(/ {2,}/, ": "));
+  if (frame.icon === "send" && !frame.split) {
+    const tap = parts.findIndex((part) => part.startsWith("Tap: "));
+    if (tap >= 0) {
+      const [primary] = parts.splice(tap, 1);
+      return [primary, parts.join("  ·  ")] as const;
+    }
+  }
+  return [parts.join("  ·  "), ""] as const;
 }
 
 export class GlassesDisplay {

@@ -5,7 +5,7 @@ import type { PersonalAction, PersonalProvider, Chat } from "./types.js";
 export class SignedOutProvider implements PersonalProvider {
   readonly synthetic = false;
   private fail(): never {
-    throw new Problem(503, "Sign in to Telegram at /login on your server first.");
+    throw new Problem(503, "Sign in to Telegram in your private owner setup first.");
   }
   async dialogs(): Promise<Chat[]> {
     return this.fail();

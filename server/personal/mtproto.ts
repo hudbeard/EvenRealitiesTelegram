@@ -56,7 +56,7 @@ export class AccountTelegram implements PersonalProvider {
     if (!(await client.checkAuthorization())) {
       await client.disconnect();
       throw new Error(
-        "Telegram session is not authorized. Sign in again at /login.",
+        "Telegram session is not authorized. Run the private personal:login command.",
       );
     }
     return new AccountTelegram(client);
@@ -64,7 +64,7 @@ export class AccountTelegram implements PersonalProvider {
   static async connect() {
     const session = await AccountTelegram.readSession();
     if (!session)
-      throw new Error("No Telegram session yet. Sign in at /login.");
+      throw new Error("No Telegram session yet. Run the private personal:login command.");
     return AccountTelegram.fromSession(session);
   }
   async dialogs(): Promise<Chat[]> {

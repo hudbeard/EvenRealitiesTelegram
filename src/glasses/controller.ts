@@ -13,11 +13,12 @@ export type Frame = {
   icon: string;
   badge?: string;
   context?: string;
-  split?: { rows: string[]; index: number; heading: string; detail: string };
+  split?: { rows: string[]; index: number; heading: string; detail: string; summary?: string };
   native?: string[];
   shortcuts?: { id: number; label: string }[];
 };
 export type Input = "up" | "down" | "tap" | "back";
+export type VoiceIntent = { purpose: GlassesApp["inputPurpose"]; prepare: () => void };
 export type Request = (path: string, body?: unknown) => Promise<any>;
 type Row = {
   label: string;
@@ -32,10 +33,12 @@ type Menu = {
   icon: string;
   rows: Row[];
   index: number;
+  start: number;
   back: Back;
   native: boolean;
   context?: string;
   badge?: string;
+  summary?: string;
   footer?: string;
 };
 export { wrap } from "./text.js";
@@ -129,7 +132,10 @@ export class GlassesApp {
   menu?: Menu;
   busy = false;
   synthetic = false;
+  publicPreview = false;
   voiceEnabled = false;
+  get voiceSearchEnabled() { return this.voiceEnabled && !this.publicPreview; }
+  dictationMaxSeconds = 30;
   replyIdeasEnabled = false;
   active = true;
   chats: Chat[] = [];
@@ -181,7 +187,7 @@ export class GlassesApp {
     public api: Request,
     public changed: (frame: Frame) => void,
     public exit: () => Promise<void> = async () => {},
-    public record: () => Promise<void> = async () => {},
+    public record: (intent: VoiceIntent) => Promise<void> = async () => {},
   ) {}
   emit(frame: Frame) {
     this.frame = frame;
@@ -193,7 +199,7 @@ export class GlassesApp {
     rows: Row[],
     back: () => void | Promise<void>,
     index = 0,
-    style: Pick<Menu, "context" | "badge" | "footer"> & {
+    style: Pick<Menu, "context" | "badge" | "summary" | "footer"> & {
       native?: boolean;
     } = {},
   ) {
@@ -203,6 +209,7 @@ export class GlassesApp {
       icon,
       rows,
       index: Math.min(index, Math.max(0, rows.length - 1)),
+      start: 0,
       back,
       ...style,
       native: style.native ?? false,
@@ -211,14 +218,17 @@ export class GlassesApp {
   }
   drawMenu() {
     const menu = this.menu!;
-    const visibleCount = 3;
-    const start = Math.floor(menu.index / visibleCount) * visibleCount;
+    const visibleCount = menu.context ? 4 : 5;
+    const start = (menu.start = Math.min(
+      Math.max(0, menu.rows.length - visibleCount),
+      Math.max(menu.index - visibleCount + 1, Math.min(menu.start, menu.index)),
+    ));
     const rows = menu.rows.slice(start, start + visibleCount);
     const selected = menu.rows[menu.index];
     const shortcuts =
       menu.icon === "chats"
         ? [
-            ...(this.voiceEnabled ? [shortcut.findChat] : []),
+            ...(this.voiceSearchEnabled ? [shortcut.findChat] : []),
             shortcut.saved,
             shortcut.catchup,
             shortcut.settings,
@@ -244,6 +254,7 @@ export class GlassesApp {
             index: menu.index - start,
             heading: selected?.preview ?? selected?.label ?? "No items",
             detail: selected?.detail ?? "",
+            summary: menu.summary,
           },
       native: menu.native ? menu.rows.map((row) => row.label) : undefined,
       shortcuts,
@@ -252,7 +263,11 @@ export class GlassesApp {
   async start() {
     const h = await this.api("/health");
     this.synthetic = h.synthetic;
-    this.voiceEnabled = h.voiceEnabled;
+    this.publicPreview = h.synthetic === true && (h.publicDictation === true || h.publicPreview === true);
+    this.voiceEnabled = h.voiceEnabled === true;
+    const seconds = h.dictationMaxSeconds;
+    this.dictationMaxSeconds = Number.isInteger(seconds) && seconds > 0 && seconds <= 30
+      ? seconds : this.publicPreview ? 10 : 30;
     this.replyIdeasEnabled = h.replyIdeasEnabled === true;
     await this.home();
   }
@@ -313,7 +328,7 @@ export class GlassesApp {
               backToList(chat.id),
             ),
         })),
-        ...(this.voiceEnabled
+        ...(this.voiceSearchEnabled
           ? [
               {
                 label: "Find a chat",
@@ -368,6 +383,9 @@ export class GlassesApp {
         matches.findIndex((chat) => chat.id === focusId),
       ),
       {
+        summary: this.synthetic && !filter && !unreadOnly
+          ? (unreadBadge(this.chats)?.split(" ")[0] ?? "0") + " unread"
+          : undefined,
         badge: this.synthetic
           ? "DEMO"
           : !filter && !unreadOnly
@@ -376,7 +394,7 @@ export class GlassesApp {
         context: filter
           ? "“" + short(filter, 30) + "” · " + matches.length + " found"
           : undefined,
-        footer: this.voiceEnabled
+        footer: this.voiceSearchEnabled
           ? "Swipe  Chats    Tap  Open    Hold  Find"
           : "Swipe  Chats    Tap  Open    Tap+hold  Menu",
       },
@@ -587,7 +605,7 @@ export class GlassesApp {
       ...(this.voiceEnabled
         ? [
             ...(this.chat?.kind !== "channel" ? [shortcut.newMessage] : []),
-            shortcut.findMessage,
+            ...(this.voiceSearchEnabled ? [shortcut.findMessage] : []),
           ]
         : []),
       shortcut.nextUnread,
@@ -596,7 +614,7 @@ export class GlassesApp {
   }
   canDictate() {
     if (!this.voiceEnabled) return false;
-    if (this.mode === "menu") return this.menu?.icon === "chats";
+    if (this.mode === "menu") return this.voiceSearchEnabled && this.menu?.icon === "chats";
     if (this.mode === "thread")
       return this.chat?.kind !== "channel" && !!this.chat;
     if (this.mode === "quick") return true;
@@ -626,18 +644,21 @@ export class GlassesApp {
       this.chatSearchOrigin = this.menu.rows[this.menu.index]?.chatId;
   }
   async startSearch(purpose: "chats" | "messages") {
-    if (!this.voiceEnabled) return;
-    this.inputPurpose = purpose;
-    if (purpose === "chats") this.setChatSearchOrigin();
-    if (purpose === "messages" && !this.query)
-      this.searchOrigin = this.messages[this.messageIndex]?.id;
-    await this.record();
+    if (!this.voiceSearchEnabled) return;
+    await this.record({
+      purpose,
+      prepare: () => {
+        this.inputPurpose = purpose;
+        if (purpose === "chats") this.setChatSearchOrigin();
+        if (purpose === "messages" && !this.query)
+          this.searchOrigin = this.messages[this.messageIndex]?.id;
+      },
+    });
   }
   async dictateNew() {
     if (!this.chat || this.chat.kind === "channel" || !this.voiceEnabled)
       return;
-    this.setComposeTarget();
-    await this.record();
+    await this.record({ purpose: "compose", prepare: () => this.setComposeTarget() });
   }
   async selectShortcut(id: number) {
     if (
@@ -691,8 +712,10 @@ export class GlassesApp {
           this.connection();
           break;
         case 11:
-          this.inputPurpose = "compose";
-          await this.record();
+          await this.record({
+            purpose: "compose",
+            prepare: () => { this.inputPurpose = "compose"; },
+          });
           break;
       }
     } finally {
@@ -746,7 +769,7 @@ export class GlassesApp {
       shortcuts:
         this.voiceEnabled &&
         this.readIcon === "send" &&
-        this.readAction === "Send now"
+        (this.pending?.kind === "send" || this.pending?.kind === "reply")
           ? [shortcut.redictate]
           : [],
       footer:
@@ -755,7 +778,7 @@ export class GlassesApp {
           : "Tap  " +
             this.readAction +
             "     Double tap  " +
-            (this.readAction === "Send now" && this.voiceEnabled
+            (this.voiceEnabled && this.readIcon === "send" && (this.pending?.kind === "send" || this.pending?.kind === "reply")
               ? "Back · Hold  Dictate again"
               : "Back"),
     });
@@ -857,7 +880,7 @@ export class GlassesApp {
                 ? [
                     {
                       label: "Dictate new message",
-                      detail: "Send without a reply link.",
+                      detail: "Draft without a reply link.",
                       run: () => this.dictateNew(),
                     },
                   ]
@@ -908,7 +931,7 @@ export class GlassesApp {
               },
             ]
           : []),
-        ...(this.voiceEnabled
+        ...(this.voiceSearchEnabled
           ? [
               {
                 label: "Search this chat",
@@ -1052,7 +1075,7 @@ export class GlassesApp {
     this.stageAction(this.replyAction(choice.text), quick.source.revision);
     if (arm) this.actionGuardUntil = this.now() + 1000;
     this.emit({
-      title: "Send · " + this.chat!.title,
+      title: (this.publicPreview ? "Draft · " : "Send · ") + this.chat!.title,
       icon: "send",
       badge:
         (choice.ai ? "AI " : "") +
@@ -1070,9 +1093,11 @@ export class GlassesApp {
       footer:
         lines.length > 5
           ? "Swipe  Ideas     Tap  Review     Double tap  Back"
-          : this.voiceEnabled
-            ? "Swipe  Ideas    Tap  Send now    Hold  Dictate"
-            : "Swipe  Ideas     Tap  Send now     Double tap  Back",
+          : this.publicPreview
+            ? "Swipe  Ideas     Tap  Close preview"
+            : this.voiceEnabled
+              ? "Swipe  Ideas    Tap  Send now    Hold  Dictate"
+              : "Swipe  Ideas     Tap  Send now     Double tap  Back",
       shortcuts: [shortcut.messageActions],
     });
   }
@@ -1132,12 +1157,9 @@ export class GlassesApp {
     this.stageAction(action, revision);
     const destination =
       action.kind === "save" ? "Saved Messages" : this.chat!.title;
-    const actionLabel =
-      action.kind === "react"
-        ? "React"
-        : action.kind === "save"
-          ? "Save"
-          : "Send";
+    const actionLabel = this.publicPreview
+      ? (action.kind === "send" || action.kind === "reply" ? "Draft" : "Preview")
+      : action.kind === "react" ? "React" : action.kind === "save" ? "Save" : "Send";
     const source = this.reply?.id === action.messageId ? this.reply : undefined;
     const quote = source?.text.replace(/\s+/g, " ");
     const reaction =
@@ -1155,17 +1177,21 @@ export class GlassesApp {
       () => this.send(cancel),
       cancel,
       {
-        badge: this.synthetic ? "DEMO" : "REVIEW",
+        badge: this.publicPreview ? "PREVIEW" : this.synthetic ? "DEMO" : "REVIEW",
         context: source
           ? short("Re " + source.sender + ": " + quote, 41)
           : "New message",
-        action: actionLabel === "Send" ? "Send now" : actionLabel + " now",
+        action: this.publicPreview ? "Close preview" : actionLabel + " now",
       },
     );
     // The tap that opened review must not also confirm it.
     this.actionGuardUntil = this.now() + 1000;
   }
   async send(cancel: Back = () => this.thread()) {
+    if (this.publicPreview) {
+      await cancel();
+      return;
+    }
     const action = this.pending!;
     let result;
     try {
@@ -1251,7 +1277,7 @@ export class GlassesApp {
             " · " + (c.kind === "commitment" ? "to-do" : c.kind),
             188,
           ),
-          detail: c.title,
+          detail: c.evidence[0].quote.replace(/\s+/g, " "),
           run: async () => {
             const e = c.evidence[0],
               chat = this.chats.find((c) => c.id === e.chatId);
@@ -1259,7 +1285,7 @@ export class GlassesApp {
             // so Tap goes straight to the source message.
             if (chat)
               this.read(
-                c.title,
+                c.kind === "commitment" ? "Your commitment" : c.title,
                 clampLines(c.why + "\n\n“" + e.quote + "”", 5),
                 "spark",
                 () =>
@@ -1342,7 +1368,9 @@ export class GlassesApp {
           run: () =>
             this.notice(
               "GLASSES CONTROLS",
-              "Swipe to move. Tap to open.\nHold a message to dictate a reply.\nHold in Chats to find a chat.\nDouble tap to go back.\nTap then hold for shortcuts.",
+              "Swipe to move. Tap to open.\nHold a message to dictate a reply.\n" +
+              (this.voiceSearchEnabled ? "Hold in Chats to find a chat.\n" : "") +
+              "Release to finish. Double tap cancels.\nTap then hold for shortcuts.",
               () => this.connection(1),
             ),
         },
@@ -1411,6 +1439,10 @@ export class GlassesApp {
         } else if (event === "tap") {
           // The tap that opened this screen must not also send.
           if (this.now() < this.actionGuardUntil) return;
+          if (this.publicPreview && wrap(quick.choices[quick.index].text).length <= 5) {
+            await this.thread();
+            return;
+          }
           await this.confirmQuickReply();
         } else {
           quick.index =
@@ -1462,10 +1494,14 @@ export class GlassesApp {
           await this.onRead();
         }
         else {
+          const oldPage = this.page;
           this.page = Math.max(
             0,
             Math.min(max, this.page + (event === "up" ? -1 : 1)),
           );
+          // Advancing onto the confirmation page is not itself confirmation.
+          if (oldPage !== this.page && this.page === max && this.readIcon === "send")
+            this.actionGuardUntil = this.now() + 1000;
           this.drawRead();
         }
       }

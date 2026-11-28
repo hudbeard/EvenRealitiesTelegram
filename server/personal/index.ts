@@ -1,38 +1,72 @@
 import "dotenv/config";
 import express from "express";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { Store, Problem } from "../store.js";
 import { PersonalService } from "./service.js";
 import { DemoPersonal } from "./demo.js";
 import { AccountTelegram } from "./mtproto.js";
 import { transcribe } from "./speech.js";
+import { localSpeech, previewPCMLimit } from "./local-speech.js";
 import { suggestReplies } from "./reply-suggestions.js";
-import {
-  DemoClient,
-  LoginManager,
-  teleprotoLoginClient,
-  writeFileAtomic,
-} from "./login.js";
-import { loginRoutes } from "./login-routes.js";
+import { LoginManager, teleprotoLoginClient, writeFileAtomic } from "./login.js";
+import { ownerApp } from "./owner.js";
 import { SignedOutProvider, SwitchableProvider } from "./switchable.js";
-const demo = process.argv.includes("--demo"),
+const [mode, ...extra] = process.argv.slice(2);
+if (extra.length || !["--demo", "--public-demo", "--live"].includes(mode))
+  throw new Error("Choose exactly one mode: --demo, --public-demo, or --live.");
+const demo = mode !== "--live",
+  publicDemo = mode === "--public-demo",
+  host = process.env.PERSONAL_HOST ?? "127.0.0.1",
   port = Number(process.env.PERSONAL_PORT ?? 3003),
-  origin = process.env.PERSONAL_ORIGIN ?? `http://127.0.0.1:${port}`;
-await mkdir(".data", { recursive: true });
+  origin = process.env.PERSONAL_ORIGIN ?? (publicDemo ? "*" : `http://127.0.0.1:${port}`),
+  sttUrl = publicDemo ? undefined : process.env.STT_API_URL,
+  replyUrl = publicDemo ? undefined : process.env.REPLY_AI_URL,
+  replyModel = publicDemo ? undefined : process.env.REPLY_AI_MODEL;
+const publicDictation = publicDemo && process.env.FIELDLINE_PUBLIC_DICTATION === "true";
+if (!publicDemo && host !== "127.0.0.1")
+  throw new Error("Private modes bind to 127.0.0.1 only. Never publicly proxy live mode.");
+const wildcardCors = demo && origin === "*";
+const allowedOrigins = new Set(origin.split(",").map((value) => value.trim()));
+const validOrigin = (value: string) => {
+  if (value === "null") return true;
+  try {
+    const url = new URL(value);
+    return value === url.origin && (url.protocol === "https:" ||
+      (url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname)));
+  } catch { return false; }
+};
+if (!wildcardCors && ![...allowedOrigins].every(validOrigin))
+  throw new Error("Set PERSONAL_ORIGIN to exact HTTPS/loopback origins (comma-separated), or an explicitly observed null origin. Only a demo permits *.");
+if (publicDictation && (host !== "127.0.0.1" || allowedOrigins.size !== 1 || wildcardCors || allowedOrigins.has("null")))
+  throw new Error("Preview dictation requires a loopback listener and one exact HTTPS/loopback web origin.");
+const whisper = publicDictation || (!publicDemo && (process.env.FIELDLINE_WHISPER_CLI || process.env.FIELDLINE_WHISPER_MODEL))
+  ? await localSpeech(process.env.FIELDLINE_WHISPER_CLI, process.env.FIELDLINE_WHISPER_MODEL)
+  : undefined;
+const ownerPort = Number(process.env.PERSONAL_OWNER_PORT ?? 3004);
+const ownerLoopback = new URL(`http://127.0.0.1:${demo ? 3004 : ownerPort}`);
+const ownerOrigin = demo ? ownerLoopback : new URL(process.env.PERSONAL_OWNER_ORIGIN ?? ownerLoopback.origin);
+if (!demo && (ownerPort === port || !Number.isInteger(ownerPort) || ownerPort < 1 || ownerPort > 65535 ||
+  ownerOrigin.href !== ownerOrigin.origin + "/" || (ownerOrigin.protocol !== "https:" && ownerOrigin.origin !== ownerLoopback.origin)))
+  throw new Error("Use a separate owner port and a plain private HTTPS origin (or the loopback default).");
+await mkdir(".data", { recursive: true, mode: 0o700 });
 const store = new Store(`.data/personal-${demo ? "demo" : "account"}.sqlite`);
+// Do not carry any display access across account changes or restarts.
+if (!demo) store.revokeAll();
+let accountOnDisk = false;
 async function initialProvider() {
   if (demo) return new DemoPersonal();
   const session = await AccountTelegram.readSession();
+  accountOnDisk = !!session;
   if (!session) {
-    console.log("No Telegram session yet. Sign in at /login.");
+    console.log("No Telegram session yet. Run the private personal:login command.");
     return new SignedOutProvider();
   }
   try {
     return await AccountTelegram.fromSession(session);
-  } catch (e) {
-    console.log(`Telegram session not usable (${(e as Error).message}). Sign in at /login.`);
+  } catch {
+    console.log("Telegram session not usable. Run the private personal:login command.");
     return new SignedOutProvider();
   }
 }
@@ -41,66 +75,57 @@ const service = new PersonalService(store, provider);
 if (demo && !service.watched().length)
   await service.select(["demo:maya", "demo:crew", "demo:design"]);
 const keyPath = ".data/personal-approval.key";
-try {
-  await writeFile(keyPath, randomBytes(32).toString("hex"), {
-    flag: "wx",
-    mode: 0o600,
-  });
-} catch (e) {
-  if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+async function loadOwnerKey() {
+  try {
+    await writeFile(keyPath, randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+  }
+  const key = await readFile(keyPath, "utf8");
+  if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("Invalid Fieldline owner key.");
+  return key;
 }
-const approval = await readFile(keyPath, "utf8");
+const approval = demo ? "" : await loadOwnerKey();
+const logins = !demo && process.env.PERSONAL_BROWSER_LOGIN === "true" ? (() => {
+  const { apiId, apiHash } = AccountTelegram.credentials();
+  return new LoginManager({
+    apiId, apiHash, demo: false,
+    createClient: () => teleprotoLoginClient(apiId, apiHash),
+    persist: async (session) => {
+      await writeFileAtomic(AccountTelegram.sessionFile(), session);
+      accountOnDisk = true;
+    },
+    onAuthorized: async (session) => {
+      const next = await AccountTelegram.fromSession(session);
+      store.revokeAll();
+      await provider.swap(next);
+    },
+  });
+})() : undefined;
+const owner = demo ? undefined : ownerApp({
+  origin: ownerOrigin, loopback: ownerLoopback, key: approval, store, logins,
+  canLink: () => !accountOnDisk && !provider.signedIn,
+}).listen(ownerPort, "127.0.0.1");
 const app = express();
 app.disable("x-powered-by");
 app.use(express.json({ limit: "16kb" }));
-// Telegram sign-in page (QR, phone code, 2FA).
-app.get("/login", (_req, res) => {
-  res.sendFile(resolve("public/login.html"));
-});
-const credentials = AccountTelegram.credentials();
-const sessionFile = AccountTelegram.sessionFile();
-const logins = new LoginManager({
-  apiId: credentials.apiId,
-  apiHash: credentials.apiHash,
-  demo,
-  createClient: () =>
-    demo
-      ? new DemoClient()
-      : teleprotoLoginClient(credentials.apiId, credentials.apiHash),
-  // Demo never writes a session file (LoginAttempt skips persist in demo).
-  persist: demo
-    ? async () => {
-        throw new Error("Demo mode never writes a session file.");
-      }
-    : (session) => writeFileAtomic(sessionFile, session),
-  // Hot pick-up: the running server switches to the new account at once.
-  onAuthorized: async (session) =>
-    provider.swap(await AccountTelegram.fromSession(session)),
-});
+app.get(["/login", "/login.html"], (_req, res) => res.sendStatus(404));
 app.use("/api", (req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
-  if (req.headers.origin && origin !== "*" && req.headers.origin !== origin)
-    return res
-      .status(403)
-      .json({ error: "Use this local Fieldline companion." });
-  if (req.headers.origin) {
-    res.setHeader(
-      "Access-Control-Allow-Origin",
-      origin === "*" ? "*" : req.headers.origin,
-    );
-    res.setHeader(
-      "Access-Control-Allow-Headers",
-      "Content-Type, Authorization",
-    );
+  const requestOrigin = req.get("origin");
+  res.vary("Origin");
+  if (requestOrigin && !wildcardCors && !allowedOrigins.has(requestOrigin))
+    return res.status(403).json({ error: "This display origin is not configured." });
+  if (requestOrigin) {
+    res.setHeader("Access-Control-Allow-Origin", wildcardCors ? "*" : requestOrigin);
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-    res.setHeader("Vary", "Origin");
   }
   if (req.method === "OPTIONS") return res.sendStatus(204);
   next();
 });
-// Login endpoints: origin-checked and rate-limited, no display token needed.
-app.use("/api", loginRoutes(logins));
+app.use("/api/login", (_req, res) => res.status(404).json({ error: "Not found." }));
 let pairAttempts = 0,
   windowEnd = Date.now() + 60000;
 app.post("/api/pair", (req, res) => {
@@ -112,38 +137,40 @@ app.post("/api/pair", (req, res) => {
     throw new Problem(429, "Wait one minute before pairing again.");
   res.json(store.pair());
 });
-app.get("/api/pair/:id", (req, res) => res.json(store.pairing(req.params.id)));
-app.post("/api/pair/approve", (req, res) => {
-  const supplied = Buffer.from(req.get("x-fieldline-approval") ?? "");
-  const expected = Buffer.from(approval);
-  if (
-    !demo &&
-    (supplied.length !== expected.length ||
-      !timingSafeEqual(supplied, expected))
-  )
-    throw new Problem(403, "Approve pairing from your local terminal.");
-  res.json({ approved: store.approve(String(req.body.code ?? "")) });
+app.post("/api/pair/status", (req, res) => {
+  res.json(store.pairing(typeof req.body?.id === "string" ? req.body.id : ""));
 });
+app.post("/api/pair/approve", (req, res) => {
+  if (!demo) return res.status(404).json({ error: "Not found." });
+  res.json({ approved: store.approve(String(req.body?.code ?? "")) });
+});
+app.use("/api/pair", (_req, res) => res.status(404).json({ error: "Not found." }));
 app.get("/api/health", (_req, res) =>
   res.json({
     ok: true,
     mode: demo ? "personal-demo" : "personal",
     synthetic: demo,
-    voiceEnabled: !!process.env.STT_API_URL,
-    replyIdeasEnabled: !!(
-      process.env.REPLY_AI_URL && process.env.REPLY_AI_MODEL
-    ),
-    qrLoginAvailable: logins.available,
+    voiceEnabled: !!(whisper || sttUrl),
+    publicDictation,
+    dictationMaxSeconds: publicDictation ? previewPCMLimit / 32_000 : whisper || sttUrl ? 30 : 0,
+    replyIdeasEnabled: !!(replyUrl && replyModel),
     telegramSignedIn: demo || provider.signedIn,
   }),
 );
 
 // Protected API endpoints (require display token)
 app.use("/api", (req, res, next) => {
-  const token = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
+  const token = /^Bearer ([a-f0-9]{64})$/i.exec(req.get("authorization") ?? "")?.[1] ?? "";
   if (!store.authorize(token))
     return res.status(401).json({ error: "Pair the display first." });
   res.locals.token = token;
+  next();
+});
+// With preview dictation enabled, even direct loopback access cannot make content writes.
+app.use("/api", (req, res, next) => {
+  if (publicDictation && req.method !== "GET" && req.method !== "HEAD" &&
+      !(req.method === "POST" && ["/transcribe", "/logout"].includes(req.path)))
+    return res.status(404).json({ error: "Not available in the synthetic preview." });
   next();
 });
 app.get("/api/dialogs", async (_req, res) =>
@@ -151,16 +178,39 @@ app.get("/api/dialogs", async (_req, res) =>
 );
 app.post(
   "/api/transcribe",
-  express.raw({ type: "application/octet-stream", limit: "960kb" }),
+  (req, res, next) => {
+    if (publicDictation && !allowedOrigins.has(req.get("origin") ?? ""))
+      return res.status(403).json({ error: "Use the configured preview origin." });
+    if (!/^application\/octet-stream$/i.test(req.get("content-type") ?? ""))
+      return res.status(415).json({ error: "Send raw 16 kHz mono PCM as application/octet-stream." });
+    if (req.get("content-encoding") && req.get("content-encoding") !== "identity")
+      return res.status(415).json({ error: "Send uncompressed audio." });
+    if (!whisper && !sttUrl)
+      return res.status(503).json({ error: "Configure your speech-to-text service first." });
+    next();
+  },
+  express.raw({ type: "application/octet-stream", limit: publicDictation ? previewPCMLimit : 960_000, inflate: false }),
   async (req, res) => {
-    if (!process.env.STT_API_URL)
-      throw new Problem(503, "Configure your speech-to-text service first.");
     if (!Buffer.isBuffer(req.body))
       throw new Problem(400, "Send raw 16 kHz mono PCM.");
+    if (whisper) {
+      const abort = new AbortController();
+      const cancel = () => abort.abort();
+      res.once("close", cancel);
+      try {
+        const text = await whisper(req.body, abort.signal, publicDictation ? res.locals.token : undefined);
+        if (!res.destroyed) res.json({ text });
+      } catch (error) {
+        if (!res.destroyed) throw error;
+      } finally {
+        res.off("close", cancel);
+      }
+      return;
+    }
     res.json({
       text: await transcribe(
         req.body,
-        process.env.STT_API_URL,
+        sttUrl!,
         process.env.STT_API_KEY,
       ),
     });
@@ -182,8 +232,7 @@ app.get("/api/glasses/chats/:id/messages", async (req, res) =>
   ),
 );
 app.post("/api/glasses/chats/:id/reply-ideas", async (req, res) => {
-  const url = process.env.REPLY_AI_URL,
-    model = process.env.REPLY_AI_MODEL;
+  const url = replyUrl, model = replyModel;
   if (!url || !model) return res.json({ replies: [] });
   const { messageId, revision } = req.body ?? {};
   if (
@@ -290,29 +339,38 @@ app.use(express.static(resolve("dist")));
 app.use(
   (
     e: unknown,
-    _req: express.Request,
+    req: express.Request,
     res: express.Response,
     _next: express.NextFunction,
-  ) =>
-    res.status(e instanceof Problem ? e.status : 503).json({
+  ) => {
+    if (res.destroyed) return;
+    if (req.path === "/api/transcribe" && !(e instanceof Problem)) {
+      if ((e as { status?: number })?.status === 413)
+        return res.status(413).json({ error: "Recording is too long." });
+      return res.status(503).json({ error: "Dictation unavailable. No message was sent." });
+    }
+    return res.status(e instanceof Problem ? e.status : 503).json({
       error:
         e instanceof Problem
           ? e.message
           : "Telegram is unavailable. No automatic write retry was made.",
-    }),
+    });
+  },
 );
-const server = app.listen(port, process.env.PERSONAL_HOST ?? "127.0.0.1", () =>
+const server = app.listen(port, host, () =>
   console.log(
     `Fieldline Catch-up ${demo ? "SYNTHETIC DEMO" : "personal account"}: http://127.0.0.1:${port}/glasses.html`,
   ),
 );
-const close = () =>
+const close = () => {
+  owner?.close();
   server.close(async () => {
-    await logins.cancelAll();
+    await logins?.cancelAll();
     void provider.close().finally(() => {
       store.close();
       process.exit(0);
     });
   });
+};
 process.on("SIGINT", close);
 process.on("SIGTERM", close);

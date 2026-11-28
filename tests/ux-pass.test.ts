@@ -343,7 +343,7 @@ test("ux must4: inbox rows show count, short kind and relative time within the l
   try {
     await h.app.start();
     const rows = h.app.frame.split!.rows;
-    assert.deepEqual(rows, ["● Maya · 1", "● Build night · 2", "Design team"]);
+    assert.deepEqual(rows, ["● Maya · 1", "● Build night · 2", "Design team", "Saved Messages", "Catch-up"]);
     assert.equal(h.app.frame.split!.heading, "DM · 1 unread · 10m");
     assert.equal(h.app.frame.split!.detail, "Can you bring the prototype too?");
     await h.app.input("down");
@@ -417,7 +417,7 @@ function pairServer(demo: boolean) {
       if (!demo) throw Object.assign(new Error("Approve pairing from your local terminal."), { status: 403 });
       return { approved: store.approve(String(body?.code ?? "")) };
     }
-    if (path.startsWith("/pair/")) return store.pairing(path.slice(6));
+    if (path === "/pair/status") return store.pairing(body.id);
     throw new Error("unexpected " + path);
   };
   return { store, calls, api };
@@ -427,7 +427,7 @@ test("ux must5: synthetic health auto-pairs without taps and stores a working to
   const s = pairServer(true);
   const session = new DisplaySession(memoryStorage());
   assert.equal(await autoPairSynthetic(session, s.api, DEMO_HEALTH), true);
-  assert.deepEqual(s.calls.map((c) => c.replace(/[0-9a-f]{64}/, ":id")), ["/pair", "/pair/approve", "/pair/:id"]);
+  assert.deepEqual(s.calls.map((c) => c.replace(/[0-9a-f]{64}/, ":id")), ["/pair", "/pair/approve", "/pair/status"]);
   assert.ok(session.paired);
   assert.equal(s.store.authorize(session.token), true);
   assert.equal(session.pairId, "");

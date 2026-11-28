@@ -1,0 +1,17 @@
+{
+  "browser": "Chromium",
+  "microphone": "Chromium synthetic MediaStream only",
+  "transcript": "loopback speech fixture",
+  "pcmBytes": 21248,
+  "confirmedSyntheticWrites": 1,
+  "passed": [
+    "consent decline and allow without capture",
+    "permission denial",
+    "record and cancel without upload",
+    "release tracks",
+    "PCM to review",
+    "guard immediate tap",
+    "review cancel preserves draft",
+    "later explicit synthetic confirmation"
+  ]
+}

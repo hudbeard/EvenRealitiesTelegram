@@ -4,7 +4,7 @@
  */
 export function requestTimeout(path: string, method: "GET" | "POST") {
   if (path === "/health" || path.startsWith("/pair")) return 3_000;
-  if (path === "/glasses/action" || path.startsWith("/login")) return 20_000;
+  if (path === "/glasses/action") return 20_000;
   if (method === "GET") return 15_000; // dialogs, history, saved
   return 10_000;
 }
