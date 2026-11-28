@@ -95,7 +95,11 @@ test("public preview shows dictated text without offering or attempting a send",
   try {
     await h.app.start();
     assert.equal(h.app.dictationMaxSeconds, 10);
+    assert.equal(h.app.canDictate(), false, "preview does not dictate inbox searches");
+    assert.doesNotMatch(h.app.frame.footer, /Hold  Find/);
     await h.app.input("tap");
+    assert.equal(h.app.canDictate(), true, "preview still dictates replies");
+    assert(!h.app.frame.shortcuts?.some((item) => item.label === "Find in chat"));
     h.app.prepareDictation();
     await h.app.voiceText("Nothing leaves as a message.");
     assert.equal(h.app.frame.title, "Draft · Maya");

@@ -443,14 +443,19 @@ function renderVoiceControls() {
   el("voice-finish").hidden = !listening || glasses;
   el("voice-cancel").hidden = !consent && !active;
   el("voice-hint").textContent = consent
-    ? "When you finish a recording, audio goes to the Fieldline server for transcription. It may use a service configured by the server owner. Nothing is sent to Telegram by dictation."
+    ? dictationDisclosure()
     : starting ? "Starting microphone…"
     : listening ? (glasses ? "Recording from the glasses. Finish on the glasses or cancel here." : "Recording from this device. Finish to transcribe, or cancel to discard.")
     : processing ? "Transcribing. Cancel to discard the result."
     : !app.voiceEnabled ? "Dictation is off on this server. Quick replies still work."
-    : display ? "Hold on a message to dictate a reply, or in Chats to search. Release to finish; double tap cancels."
-    : ready ? (app.publicPreview ? "Search or draft with this device’s microphone. Sending is off in this preview." : "Search or draft with this device’s microphone. Review before sending.")
-    : "Open a chat or reply to dictate, or return to Chats to search by voice.";
+    : display ? (app.publicPreview ? "Hold on a message to dictate. Release to finish; double tap cancels." : "Hold on a message to dictate a reply, or in Chats to search. Release to finish; double tap cancels.")
+    : ready ? (app.publicPreview ? "Draft with this device’s microphone. Sending is off in this preview." : "Search or draft with this device’s microphone. Review before sending.")
+    : app.publicPreview ? "Open a chat to dictate a draft." : "Open a chat or reply to dictate, or return to Chats to search by voice.";
+}
+function dictationDisclosure() {
+  return app.publicPreview
+    ? "Audio travels via Cloudflare.\nFieldline transcribes on its server.\nFieldline saves no audio or text.\nNothing goes to Telegram.\nAllow for this app session?"
+    : "Audio goes to the Fieldline server, which may use a speech service.\nNothing goes to Telegram.\nAllow for this app session?";
 }
 function startCurrentVoice(mode: VoiceMode) {
   if (app.busy || !app.canDictate() || current !== app.frame) return Promise.resolve();
@@ -466,7 +471,7 @@ async function startVoice(mode: VoiceMode, intent: VoiceIntent) {
     voiceStage = "consent";
     render({
       title: "Enable dictation?",
-      body: "Audio goes to the Fieldline server, which may use a speech service.\nNothing goes to Telegram.\nAllow for this app session?",
+      body: dictationDisclosure(),
       footer: "Tap  Allow     Double tap  Cancel",
       icon: "mic",
     });

@@ -134,6 +134,7 @@ export class GlassesApp {
   synthetic = false;
   publicPreview = false;
   voiceEnabled = false;
+  get voiceSearchEnabled() { return this.voiceEnabled && !this.publicPreview; }
   dictationMaxSeconds = 30;
   replyIdeasEnabled = false;
   active = true;
@@ -227,7 +228,7 @@ export class GlassesApp {
     const shortcuts =
       menu.icon === "chats"
         ? [
-            ...(this.voiceEnabled ? [shortcut.findChat] : []),
+            ...(this.voiceSearchEnabled ? [shortcut.findChat] : []),
             shortcut.saved,
             shortcut.catchup,
             shortcut.settings,
@@ -327,7 +328,7 @@ export class GlassesApp {
               backToList(chat.id),
             ),
         })),
-        ...(this.voiceEnabled
+        ...(this.voiceSearchEnabled
           ? [
               {
                 label: "Find a chat",
@@ -393,7 +394,7 @@ export class GlassesApp {
         context: filter
           ? "“" + short(filter, 30) + "” · " + matches.length + " found"
           : undefined,
-        footer: this.voiceEnabled
+        footer: this.voiceSearchEnabled
           ? "Swipe  Chats    Tap  Open    Hold  Find"
           : "Swipe  Chats    Tap  Open    Tap+hold  Menu",
       },
@@ -604,7 +605,7 @@ export class GlassesApp {
       ...(this.voiceEnabled
         ? [
             ...(this.chat?.kind !== "channel" ? [shortcut.newMessage] : []),
-            shortcut.findMessage,
+            ...(this.voiceSearchEnabled ? [shortcut.findMessage] : []),
           ]
         : []),
       shortcut.nextUnread,
@@ -613,7 +614,7 @@ export class GlassesApp {
   }
   canDictate() {
     if (!this.voiceEnabled) return false;
-    if (this.mode === "menu") return this.menu?.icon === "chats";
+    if (this.mode === "menu") return this.voiceSearchEnabled && this.menu?.icon === "chats";
     if (this.mode === "thread")
       return this.chat?.kind !== "channel" && !!this.chat;
     if (this.mode === "quick") return true;
@@ -643,7 +644,7 @@ export class GlassesApp {
       this.chatSearchOrigin = this.menu.rows[this.menu.index]?.chatId;
   }
   async startSearch(purpose: "chats" | "messages") {
-    if (!this.voiceEnabled) return;
+    if (!this.voiceSearchEnabled) return;
     await this.record({
       purpose,
       prepare: () => {
@@ -930,7 +931,7 @@ export class GlassesApp {
               },
             ]
           : []),
-        ...(this.voiceEnabled
+        ...(this.voiceSearchEnabled
           ? [
               {
                 label: "Search this chat",
@@ -1367,7 +1368,9 @@ export class GlassesApp {
           run: () =>
             this.notice(
               "GLASSES CONTROLS",
-              "Swipe to move. Tap to open.\nHold a message to dictate a reply.\nHold in Chats to find a chat.\nRelease to finish. Double tap cancels.\nTap then hold for shortcuts.",
+              "Swipe to move. Tap to open.\nHold a message to dictate a reply.\n" +
+              (this.voiceSearchEnabled ? "Hold in Chats to find a chat.\n" : "") +
+              "Release to finish. Double tap cancels.\nTap then hold for shortcuts.",
               () => this.connection(1),
             ),
         },
