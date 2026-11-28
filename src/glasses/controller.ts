@@ -13,6 +13,7 @@ export type Frame = {
   icon: string;
   badge?: string;
   context?: string;
+  transcript?: TranscriptRow[];
   split?: { rows: string[]; index: number; heading: string; detail: string; summary?: string };
   native?: string[];
   shortcuts?: { id: number; label: string }[];
@@ -43,6 +44,13 @@ type Menu = {
 };
 export { wrap } from "./text.js";
 import { clampLines, fitLine, fitWithSuffix, relativeTime, wrap } from "./text.js";
+import {
+  messageText,
+  transcriptLineCount,
+  transcriptLines,
+  transcriptWindow,
+  type TranscriptRow,
+} from "./transcript.js";
 import { getTextWidth } from "@evenrealities/pretext";
 const short = (s: string, n = 42) =>
   s.length > n ? s.slice(0, n - 1) + "…" : s;
@@ -514,42 +522,33 @@ export class GlassesApp {
       });
       return;
     }
-    const date = relativeTime(m.date, this.now());
-    const lines = this.messageLines(m);
-    const original = this.messages.find((parent) => parent.id === m.replyTo);
+    const { rows, fullyVisible } = transcriptWindow(
+      this.messages,
+      this.messageIndex,
+    );
     const action =
-      lines.length > 5 ? "Read" : c.kind === "channel" ? "Actions" : "Reply";
-    const quote =
-      original && lines.length <= 3
-        ? "\n\n" +
-          fitLine("In reply to " + original.sender + ": " + original.text, 520)
-        : "";
+      !fullyVisible ? "Read" : c.kind === "channel" ? "Actions" : "Reply";
+    const unread =
+      !m.outgoing &&
+      m.id > Math.max(c.readMaxId, this.readThrough.get(c.id) ?? 0);
     this.emit({
       title: c.title,
-      badge: this.messageIndex + 1 + " / " + total,
       icon: c.kind === "dm" ? "user" : c.kind === "group" ? "users" : "channel",
-      context:
-        (status ? status + " · " : "") +
-        m.sender +
-        " · " +
-        date +
-        (!m.outgoing &&
-        m.id > Math.max(c.readMaxId, this.readThrough.get(c.id) ?? 0)
-          ? " · UNREAD"
-          : "") +
-        (this.query ? " · SEARCH RESULT" : ""),
-      body: lines.slice(0, 5).join("\n") + quote,
+      context: [status, this.query ? "SEARCH RESULTS" : unread ? "UNREAD" : ""]
+        .filter(Boolean)
+        .join(" · ") || undefined,
+      transcript: rows,
+      body: rows.flatMap((row) => row.lines).join("\n"),
       footer:
         "Swipe  Messages   Tap  " +
         action +
         (this.voiceEnabled && c.kind !== "channel"
           ? "   Hold  Dictate"
           : "   Tap+hold  Menu"),
-      shortcuts: this.threadShortcuts(m, lines.length <= 5),
+      shortcuts: this.threadShortcuts(m, fullyVisible),
     });
-    // Seen = fully painted on the normal 5-line path. Search results and
-    // long messages (which need Read) are not marked read by a swipe.
-    if (lines.length <= 5 && !this.query) void this.queueAck(m);
+    // Only the fully visible focus counts as seen, not a neighboring preview.
+    if (fullyVisible) void this.queueAck(m);
   }
   /**
    * The next chat with unread messages after the current one (inbox order,
@@ -584,8 +583,9 @@ export class GlassesApp {
       { action: "Inbox" },
     );
   }
-  /** Queue a best-effort read acknowledgement after any earlier ones. */
+  /** Queue a best-effort read acknowledgement in normal history, never search. */
   queueAck(message: Source) {
+    if (this.query) return Promise.resolve();
     const run = this.ackChain.then(() => this.acknowledge(message));
     this.ackChain = run;
     return run;
@@ -594,11 +594,7 @@ export class GlassesApp {
   settled() {
     return this.ackChain;
   }
-  messageLines(message: Source) {
-    return wrap(
-      message.text || "[" + (message.media ?? "Media") + " · view in Telegram]",
-    );
-  }
+
   threadShortcuts(message?: Source, fullyVisible = false) {
     return [
       ...(message && fullyVisible ? [shortcut.messageActions] : []),
@@ -631,7 +627,7 @@ export class GlassesApp {
     } else if (this.mode === "thread") {
       const source = this.messages[this.messageIndex];
       this.setComposeTarget(source);
-      if (source && this.messageLines(source).length <= 5)
+      if (source && transcriptLines(source).length <= transcriptLineCount)
         void this.queueAck(source);
     } else if (this.mode === "quick") {
       this.setComposeTarget(this.quick!.source);
@@ -732,7 +728,6 @@ export class GlassesApp {
       context?: string;
       badge?: string;
       action?: string;
-      startPage?: number;
     } = {},
   ) {
     this.mode = "read";
@@ -744,7 +739,7 @@ export class GlassesApp {
     this.readTitle = title;
     this.reading = text;
     this.readIcon = icon;
-    this.page = options.startPage ?? 0;
+    this.page = 0;
     this.onRead = async () => {
       await next();
     };
@@ -845,17 +840,16 @@ export class GlassesApp {
       else await this.quickReply(message);
       void this.queueAck(message);
     };
-    if (this.messageLines(message).length <= 5) return next();
+    if (transcriptLines(message).length <= transcriptLineCount) return next();
     this.read(
       this.chat!.title,
-      message.text,
+      messageText(message),
       "message",
       next,
       () => this.thread(),
       {
         context: message.sender,
         action: channel ? "Actions" : "Reply",
-        startPage: 1,
       },
     );
   }

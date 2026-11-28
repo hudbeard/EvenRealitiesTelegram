@@ -12,7 +12,8 @@ import {
   type EvenAppBridge,
 } from "@evenrealities/even_hub_sdk";
 import type { Frame } from "./controller.js";
-import { clampLines, fitLine } from "./text.js";
+import { clampLines, fitLine, fitWithSuffix } from "./text.js";
+import { transcriptLineCount } from "./transcript.js";
 
 function text(
   id: number,
@@ -39,6 +40,7 @@ function text(
 }
 
 export function page(frame: Frame) {
+  const transcript = frame.transcript;
   const y = frame.context ? 82 : 51;
   const height = 245 - y;
   const badge = displayBadge(frame);
@@ -46,6 +48,8 @@ export function page(frame: Frame) {
   const badgeX = 565 - badgeWidth;
   const titleWidth = badge ? badgeX - 54 : 518;
   const [primary, hints] = displayFooter(frame);
+  const actionWidth = transcript ? 140 : 211;
+  const hintsX = 12 + actionWidth + 1;
   const textObject = [
     ...(!frame.native?.length
       ? [text(10, "gestures", 0, 0, 576, 288, " ", 0, { isEventCapture: 1 })]
@@ -57,7 +61,7 @@ export function page(frame: Frame) {
       10,
       titleWidth,
       34,
-      fitLine(frame.title, titleWidth - 5),
+      displayTitle(frame, titleWidth - 5),
       4,
     ),
     ...(badge
@@ -75,14 +79,16 @@ export function page(frame: Frame) {
       "footer",
       12,
       253,
-      hints ? 211 : 552,
+      hints ? actionWidth : 552,
       35,
-      fitLine(primary, hints ? 206 : 548),
-      frame.icon === "send" ? 4 : 2,
+      fitLine(primary, hints ? actionWidth - 5 : 548),
+      frame.icon === "send" || transcript ? 4 : 2,
     ),
-    ...(hints ? [text(11, "hints", 224, 253, 340, 35, fitLine(hints, 336), 3)] : []),
+    ...(hints
+      ? [text(11, "hints", hintsX, 253, 564 - hintsX, 35, fitLine(hints, 560 - hintsX), 3)]
+      : []),
   ];
-  if (frame.context) {
+  if (frame.context && !transcript) {
     textObject.push(
       text(5, "context", 12, 46, 552, 33, fitLine(frame.context, 540), 2),
     );
@@ -106,6 +112,22 @@ export function page(frame: Frame) {
         }),
       }),
     ];
+  } else if (transcript) {
+    // Seven firmware lines at 27 px, above the isolated footer at y=253.
+    const lineHeight = 27;
+    const start = 47;
+    let top = start;
+    let cursor = "";
+    transcript.forEach((row, index) => {
+      const height = row.lines.length * lineHeight;
+      textObject.push(
+        text(12 + index, `transcript${index}`, 36, top, 528, height,
+          row.lines.join("\n"), row.focused ? 4 : 2),
+      );
+      if (row.focused) cursor = "\n".repeat((top - start) / lineHeight) + "▶";
+      top += height;
+    });
+    textObject.push(text(15, "focus", 12, start, 24, transcriptLineCount * lineHeight, cursor, 4));
   } else if (frame.split) {
     const split = frame.split;
     const rail = split.rows.map((label, index) =>
@@ -181,11 +203,17 @@ export function displayBadge(frame: Frame) {
   return [frame.badge, frame.split?.summary].filter(Boolean).join(" · ");
 }
 
+function displayTitle(frame: Frame, width: number) {
+  return frame.transcript && frame.context
+    ? fitWithSuffix("", frame.title, " · " + frame.context, width)
+    : fitLine(frame.title, width);
+}
+
 export function displayFooter(frame: Frame) {
   const parts = frame.footer
     .split(/ {3,}| · (?=Hold {2})/)
     .map((part) => part.trim().replace(/ {2,}/, ": "));
-  if (frame.icon === "send" && !frame.split) {
+  if ((frame.icon === "send" && !frame.split) || frame.transcript) {
     const tap = parts.findIndex((part) => part.startsWith("Tap: "));
     if (tap >= 0) {
       const [primary] = parts.splice(tap, 1);
