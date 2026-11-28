@@ -45,6 +45,8 @@ async function api(path: string, body?: unknown) {
   try {
     const r = await fetch(apiBase + "/api" + path, {
       method,
+      credentials: "omit",
+      redirect: "error",
       headers: {
         authorization: "Bearer " + session.token,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
@@ -231,7 +233,7 @@ async function pollPair() {
   if (!session.pairId || !running) return;
   const id = session.pairId;
   try {
-    const r = await api("/pair/" + id);
+    const r = await api("/pair/status", { id });
     if (id !== session.pairId) return; // cancelled or replaced while waiting
     if (r.token) {
       session.remember(r.token);
@@ -339,6 +341,8 @@ const mic = new GlassesMicrophone({
   transcribe: async (pcm, signal) => {
     const response = await fetch(apiBase + "/api/transcribe", {
       method: "POST",
+      credentials: "omit",
+      redirect: "error",
       headers: {
         authorization: "Bearer " + session.token,
         "content-type": "application/octet-stream",

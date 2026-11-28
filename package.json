@@ -13,7 +13,7 @@
     "test:simulator": "node scripts/simulator-smoke.mjs",
     "telegram:check": "node scripts/check-telegram.mjs",
     "personal:demo": "tsx server/personal/index.ts --demo",
-    "personal:server": "tsx server/personal/index.ts",
+    "personal:server": "tsx server/personal/index.ts --live",
     "personal:login": "tsx scripts/personal-login.ts",
     "personal:approve": "node scripts/personal-approve.mjs",
     "personal:simulate": "node .tooling/node_modules/@evenrealities/evenhub-simulator/bin/index.js http://127.0.0.1:3003/personal.html --automation-port 9899",

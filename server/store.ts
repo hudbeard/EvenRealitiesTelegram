@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { randomBytes, randomInt, createHash } from "node:crypto";
+import { randomBytes, randomInt, createHash, createHmac } from "node:crypto";
 export type Status =
   | "pending"
   | "sending"
@@ -34,6 +34,11 @@ export class Problem extends Error {
 }
 export class Store {
   db: DatabaseSync;
+  private pairingKey = randomBytes(32);
+
+  private displayToken(pairHash: string) {
+    return createHmac("sha256", this.pairingKey).update(pairHash).digest("hex");
+  }
   constructor(
     path: string,
     public now: () => number = Date.now,
@@ -41,21 +46,21 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,chatId TEXT NOT NULL,chatName TEXT NOT NULL,messageId INTEGER NOT NULL,threadId INTEGER,sender TEXT NOT NULL,text TEXT NOT NULL,createdAt INTEGER NOT NULL,expiresAt INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'pending',reply TEXT,receipt INTEGER,operationId TEXT UNIQUE);
-      CREATE TABLE IF NOT EXISTS pairing(id TEXT PRIMARY KEY,code TEXT UNIQUE,expiresAt INTEGER NOT NULL,tokenHash TEXT,token TEXT);
+      DROP TABLE IF EXISTS pairing;
+      CREATE TABLE pairing(id TEXT PRIMARY KEY,code TEXT UNIQUE,expiresAt INTEGER NOT NULL,tokenHash TEXT);
       CREATE TABLE IF NOT EXISTS sessions(tokenHash TEXT PRIMARY KEY,expiresAt INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);`);
     // A process crash during an external send is ambiguous. Never resend it.
     this.db
       .prepare("UPDATE tasks SET status='uncertain' WHERE status='sending'")
       .run();
-    this.db.exec("DELETE FROM pairing;");
   }
   close() {
     this.db.close();
   }
   pair() {
-    this.db.prepare("DELETE FROM pairing WHERE expiresAt < ?").run(this.now());
-    this.db.prepare("DELETE FROM sessions WHERE expiresAt < ?").run(this.now());
+    this.db.prepare("DELETE FROM pairing WHERE expiresAt <= ?").run(this.now());
+    this.db.prepare("DELETE FROM sessions WHERE expiresAt <= ?").run(this.now());
     if (
       (
         this.db.prepare("SELECT COUNT(*) AS n FROM pairing").get() as {
@@ -64,12 +69,14 @@ export class Store {
       ).n >= 30
     )
       throw new Problem(429, "Too many pairing requests. Wait five minutes.");
-    const id = randomBytes(32).toString("hex"),
-      code = String(randomInt(100000, 1000000));
-    this.db
-      .prepare("INSERT INTO pairing(id,code,expiresAt) VALUES(?,?,?)")
-      .run(id, code, this.now() + 300000);
-    return { id, code, expiresAt: this.now() + 300000 };
+    // The display holds a high-entropy verifier; the human only reads the short code.
+    const id = randomBytes(32).toString("hex");
+    const codeExists = this.db.prepare("SELECT 1 FROM pairing WHERE code=?");
+    let code: string;
+    do { code = String(randomInt(100000, 1000000)); } while (codeExists.get(code));
+    const expiresAt = this.now() + 300000;
+    this.db.prepare("INSERT INTO pairing(id,code,expiresAt) VALUES(?,?,?)").run(hash(id), code, expiresAt);
+    return { id, code, expiresAt };
   }
   approve(code: string) {
     const pair = this.db
@@ -78,15 +85,15 @@ export class Store {
       )
       .get(code, this.now()) as { id: string } | undefined;
     if (!pair) return false;
-    const token = randomBytes(32).toString("hex");
+    const tokenHash = hash(this.displayToken(pair.id));
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db
         .prepare("INSERT INTO sessions VALUES(?,?)")
-        .run(hash(token), this.now() + 4 * 3600000);
+        .run(tokenHash, this.now() + 4 * 3600000);
       this.db
-        .prepare("UPDATE pairing SET tokenHash=?,token=? WHERE id=?")
-        .run(hash(token), token, pair.id);
+        .prepare("UPDATE pairing SET tokenHash=?,code=NULL WHERE id=?")
+        .run(tokenHash, pair.id);
       this.db.exec("COMMIT");
     } catch (e) {
       this.db.exec("ROLLBACK");
@@ -95,13 +102,17 @@ export class Store {
     return true;
   }
   pairing(id: string) {
-    const row = this.db
-      .prepare("SELECT token,expiresAt FROM pairing WHERE id=?")
-      .get(id) as { token: string | null; expiresAt: number } | undefined;
-    if (!row || row.expiresAt < this.now())
-      throw new Problem(410, "Pairing expired. Start again.");
-    // Retained only until the short pairing expiry so a lost HTTP response can be retried.
-    return { token: row.token };
+    if (!/^[a-f0-9]{64}$/.test(id)) throw new Problem(410, "Pairing expired. Start again.");
+    const pairHash = hash(id);
+    const row = this.db.prepare("SELECT tokenHash FROM pairing WHERE id=? AND expiresAt>?")
+      .get(pairHash, this.now()) as { tokenHash: string | null } | undefined;
+    if (!row) throw new Problem(410, "Pairing expired. Start again.");
+    // A retry can recover the same token during the short pairing window.
+    // The verifier and resulting bearer are not stored in plaintext.
+    return { token: row.tokenHash ? this.displayToken(pairHash) : null };
+  }
+  revokeAll() {
+    this.db.exec("BEGIN IMMEDIATE; DELETE FROM pairing; DELETE FROM sessions; COMMIT;");
   }
   authorize(token: string) {
     return (

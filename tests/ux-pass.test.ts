@@ -417,7 +417,7 @@ function pairServer(demo: boolean) {
       if (!demo) throw Object.assign(new Error("Approve pairing from your local terminal."), { status: 403 });
       return { approved: store.approve(String(body?.code ?? "")) };
     }
-    if (path.startsWith("/pair/")) return store.pairing(path.slice(6));
+    if (path === "/pair/status") return store.pairing(body.id);
     throw new Error("unexpected " + path);
   };
   return { store, calls, api };
@@ -427,7 +427,7 @@ test("ux must5: synthetic health auto-pairs without taps and stores a working to
   const s = pairServer(true);
   const session = new DisplaySession(memoryStorage());
   assert.equal(await autoPairSynthetic(session, s.api, DEMO_HEALTH), true);
-  assert.deepEqual(s.calls.map((c) => c.replace(/[0-9a-f]{64}/, ":id")), ["/pair", "/pair/approve", "/pair/:id"]);
+  assert.deepEqual(s.calls.map((c) => c.replace(/[0-9a-f]{64}/, ":id")), ["/pair", "/pair/approve", "/pair/status"]);
   assert.ok(session.paired);
   assert.equal(s.store.authorize(session.token), true);
   assert.equal(session.pairId, "");

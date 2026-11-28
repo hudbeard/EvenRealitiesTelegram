@@ -113,6 +113,8 @@ async function finishVoice(discard = false) {
       offset += chunk.length;
     }
     const r = await fetch(apiBase + "/api/transcribe", {
+      credentials: "omit",
+      redirect: "error",
       method: "POST",
       headers: {
         authorization: `Bearer ${token}`,
@@ -544,6 +546,8 @@ function note(s: string) {
 }
 async function api(path: string, body?: unknown) {
   const r = await fetch(apiBase + "/api" + path, {
+    credentials: "omit",
+    redirect: "error",
     method: body === undefined ? "GET" : "POST",
     headers: {
       ...(body === undefined ? {} : { "content-type": "application/json" }),
@@ -744,7 +748,7 @@ async function pollPair() {
   clearTimeout(pairTimer);
   if (!pairId || !running) return;
   try {
-    const r = await api("/pair/" + pairId);
+    const r = await api("/pair/status", { id: pairId });
     if (r.token) {
       token = r.token;
       pairId = "";

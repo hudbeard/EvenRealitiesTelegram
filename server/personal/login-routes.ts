@@ -19,6 +19,8 @@ import { rateLimit } from "./rate-limit.js";
 export function loginRoutes(
   manager: LoginManager,
   options: {
+    /** The production owner UI accepts only explicit QR, status, and cancel. */
+    qrOnly?: boolean;
     now?: () => number;
     /** Status GET /login/:id requests per minute per IP (default 600). */
     pollLimit?: number;
@@ -85,45 +87,9 @@ export function loginRoutes(
       send(res, err);
     }
   });
-  router.post("/login/phone/start", (req, res) => {
-    try {
-      const phone = String(req.body?.phone ?? "").replace(/[\s()-]/g, "");
-      if (!/^\+?[0-9]{6,16}$/.test(phone))
-        throw new LoginInputError(400, "Enter your number with country code, like +15551234567.");
-      if (manager.wouldStart("phone") === "create" && deny(starts, req, res)) return;
-      const { attempt } = manager.start("phone", phone);
-      res.status(201).json(attempt.view());
-    } catch (err) {
-      send(res, err);
-    }
-  });
   router.get("/login/:id", polls, (req, res) => {
     try {
       res.json(attempt(req).view());
-    } catch (err) {
-      send(res, err);
-    }
-  });
-  router.post("/login/:id/code", submits, async (req, res) => {
-    try {
-      const a = attempt(req);
-      const code = String(req.body?.code ?? "").replace(/\s/g, "");
-      if (!/^[0-9A-Za-z]{3,10}$/.test(code))
-        throw new LoginInputError(400, "Enter the code Telegram sent you.");
-      await a.submitCode(code);
-      res.json(a.view());
-    } catch (err) {
-      send(res, err);
-    }
-  });
-  router.post("/login/:id/password", submits, async (req, res) => {
-    try {
-      const a = attempt(req);
-      const password = req.body?.password;
-      if (typeof password !== "string" || !password || password.length > 256)
-        throw new LoginInputError(400, "Enter your two-step verification password.");
-      await a.submitPassword(password);
-      res.json(a.view());
     } catch (err) {
       send(res, err);
     }
@@ -137,14 +103,52 @@ export function loginRoutes(
       send(res, err);
     }
   });
-  router.post("/login/:id/simulate-scan", (req, res) => {
-    try {
-      const a = attempt(req);
-      a.simulateScan();
-      res.json(a.view());
-    } catch (err) {
-      send(res, err);
-    }
-  });
+  if (!options.qrOnly) {
+    router.post("/login/phone/start", (req, res) => {
+      try {
+        const phone = String(req.body?.phone ?? "").replace(/[\s()-]/g, "");
+        if (!/^\+?[0-9]{6,16}$/.test(phone))
+          throw new LoginInputError(400, "Enter your number with country code, like +15551234567.");
+        if (manager.wouldStart("phone") === "create" && deny(starts, req, res)) return;
+        const { attempt } = manager.start("phone", phone);
+        res.status(201).json(attempt.view());
+      } catch (err) {
+        send(res, err);
+      }
+    });
+    router.post("/login/:id/code", submits, async (req, res) => {
+      try {
+        const a = attempt(req);
+        const code = String(req.body?.code ?? "").replace(/\s/g, "");
+        if (!/^[0-9A-Za-z]{3,10}$/.test(code))
+          throw new LoginInputError(400, "Enter the code Telegram sent you.");
+        await a.submitCode(code);
+        res.json(a.view());
+      } catch (err) {
+        send(res, err);
+      }
+    });
+    router.post("/login/:id/password", submits, async (req, res) => {
+      try {
+        const a = attempt(req);
+        const password = req.body?.password;
+        if (typeof password !== "string" || !password || password.length > 256)
+          throw new LoginInputError(400, "Enter your two-step verification password.");
+        await a.submitPassword(password);
+        res.json(a.view());
+      } catch (err) {
+        send(res, err);
+      }
+    });
+    router.post("/login/:id/simulate-scan", (req, res) => {
+      try {
+        const a = attempt(req);
+        a.simulateScan();
+        res.json(a.view());
+      } catch (err) {
+        send(res, err);
+      }
+    });
+  }
   return router;
 }

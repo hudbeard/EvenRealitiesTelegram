@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import { JSDOM } from "jsdom";
@@ -16,7 +16,8 @@ async function serve(
 ) {
   const app = express();
   app.use(express.json());
-  app.get("/login", (_req, res) => res.sendFile(resolve("public/login.html")));
+  const page = await readFile(new URL("./helpers/login-fixture.html", import.meta.url), "utf8");
+  app.get("/login", (_req, res) => res.type("html").send(page));
   app.get("/api/health", (_req, res) =>
     res.json({
       ok: true,

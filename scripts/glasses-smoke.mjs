@@ -28,7 +28,7 @@ assert.equal(
 );
 const pairing = await request(server + "/api/pair", {});
 await request(server + "/api/pair/approve", { code: pairing.code });
-const { token } = await request(server + "/api/pair/" + pairing.id);
+const { token } = await request(server + "/api/pair/status", { id: pairing.id });
 assert(token);
 if (process.env.EXPECT_STT_FIXTURE === "1") {
   assert.equal(health.voiceEnabled, true);

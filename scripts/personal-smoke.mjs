@@ -25,7 +25,7 @@ assert.equal(
 );
 const p = await json(base + "/api/pair", {});
 await json(base + "/api/pair/approve", { code: p.code });
-const { token } = await json(base + "/api/pair/" + p.id);
+const { token } = await json(base + "/api/pair/status", { id: p.id });
 const brief = await json(base + "/api/brief", undefined, token);
 assert.equal(brief.cards[0].kind, "change");
 assert.match(brief.cards[0].evidence[1].quote, /station/);
