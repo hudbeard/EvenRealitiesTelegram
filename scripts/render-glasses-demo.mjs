@@ -130,6 +130,13 @@ async function frame(scene, index) {
 }
 
 const fps = 24;
+const voiceInput = process.env.FIELDLINE_WALKTHROUGH_PCM;
+const recordingIndex = scenes.findIndex(
+  (scene) => scene.title === "Dictate into a draft",
+);
+const audioOffset = scenes
+  .slice(0, recordingIndex)
+  .reduce((sum, scene) => sum + scene.seconds, 0);
 const rendered = await Promise.all(scenes.map(frame));
 await mkdir(dirname(output), { recursive: true });
 const ffmpeg = spawn(
@@ -147,6 +154,25 @@ const ffmpeg = spawn(
     String(fps),
     "-i",
     "pipe:0",
+    ...(voiceInput
+      ? [
+          "-f",
+          "s16le",
+          "-ar",
+          "16000",
+          "-ac",
+          "1",
+          "-i",
+          voiceInput,
+          "-af",
+          `atrim=duration=${scenes[recordingIndex].seconds},adelay=${audioOffset * 1000}:all=1,apad`,
+          "-c:a",
+          "aac",
+          "-b:a",
+          "96k",
+          "-shortest",
+        ]
+      : []),
     "-c:v",
     "libx264",
     "-preset",

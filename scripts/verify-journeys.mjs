@@ -257,6 +257,8 @@ async function verify() {
           FIELDLINE_EVIDENCE: join(artifacts, "voice-simulator"),
           FIELDLINE_SIM_PORT: String(await port()),
           FIELDLINE_SIM_WEB_PORT: String(await port()),
+          FIELDLINE_WALKTHROUGH_PCM:
+            process.env.FIELDLINE_WALKTHROUGH_PCM ?? "",
         },
       ),
     );
