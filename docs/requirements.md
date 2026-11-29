@@ -1,6 +1,6 @@
 # Verified requirements
 
-Originally verified November 18 through the rendered official page. Rechecked November 23, 2026 by retrieving the official DoraHacks HTML (HTTP 200); the local evidence copy is artifacts/official-event.html. Kickoff changes below supersede the preparation notes.
+Historical event checklist, first checked November 18 and rechecked against the official DoraHacks page on November 23, 2026. It is retained for build-period disclosure, not as setup instructions. See the [hackathon page](../HACKATHON.md) for Fieldline’s entry materials.
 
 ## Dates and eligibility
 

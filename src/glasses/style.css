@@ -257,7 +257,7 @@ small {
   line-height: 1.5;
 }
 #draft-review:enabled { background: #c4ee99; color: #18251b; font-weight: 700; }
-button:disabled { opacity: 0.6; cursor: not-allowed; }
+button:disabled, button[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
 #live-panel {
   margin-top: 10px;
   padding: 10px;

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
 
 const sim = process.env.SIMULATOR_URL ?? "http://127.0.0.1:9899";
 const server = process.env.GLASSES_SERVER_URL ?? "http://127.0.0.1:3003";
-await mkdir("artifacts/glasses", { recursive: true });
+const evidence = process.env.FIELDLINE_EVIDENCE ?? "artifacts/glasses";
+await mkdir(evidence, { recursive: true });
 
 async function request(url, body, token) {
   const response = await fetch(url, {
@@ -76,6 +78,7 @@ async function gesture(action) {
 const tap = () => gesture("click");
 const back = () => gesture("double_click");
 const expectReplyIdeas = process.env.EXPECT_REPLY_IDEAS === "1";
+const generatedIdea = (badge) => /^AI \d+ \/ \d+$/.test(badge);
 async function swipeToIdea(matches) {
   for (let i = 0; i < 10; i++) {
     const next = await gesture("down");
@@ -129,8 +132,10 @@ async function shortcut(label) {
   await tap();
 }
 let count = 0;
-async function shot(name, check) {
-  const response = await fetch(sim + "/api/screenshot/glasses");
+async function framebuffer(name, check) {
+  const response = await fetch(sim + "/api/screenshot/glasses", {
+    signal: AbortSignal.timeout(6000),
+  });
   assert(response.ok);
   const raw = Buffer.from(await response.arrayBuffer());
   const png = await sharp(raw)
@@ -150,11 +155,26 @@ async function shot(name, check) {
     }
     return count;
   }, (x, y) => png.data[(y * png.info.width + x) * 4 + 3]);
-  await writeFile("artifacts/glasses/" + name + ".raw.png", raw);
+  return { raw, png };
+}
+async function shot(name, check) {
+  // The web console can log a frame before the asynchronous SDK rebuild is
+  // presented. Poll the framebuffer itself; never accept the log as evidence.
+  let sample;
+  for (let attempt = 0; !sample; attempt++) {
+    try {
+      sample = await framebuffer(name, check);
+    } catch (error) {
+      if (attempt >= 12 || error.code !== "ERR_ASSERTION") throw error;
+      await delay(125);
+    }
+  }
+  const { raw, png } = sample;
+  await writeFile(join(evidence, name + ".raw.png"), raw);
   await sharp(png.data, { raw: png.info })
     .flatten({ background: "#07140c" })
     .png()
-    .toFile("artifacts/glasses/" + name + ".png");
+    .toFile(join(evidence, name + ".png"));
   count++;
   console.log(name, (await frame()).title);
 }
@@ -232,7 +252,12 @@ await shot("03-thread", (litIn, alphaAt) => {
   assert.equal(litIn(36, 45, 80, 27), 0, "Outgoing bubble also rendered on the left");
   assert(litIn(46, 78, 330, 1) > 300, "Missing left-anchored incoming bubble edge");
   assert.equal(litIn(420, 78, 126, 27), 0, "Incoming bubble also rendered on the right");
-  assert(alphaAt(300, 45) > alphaAt(300, 78), "Outgoing edge should be subtly brighter");
+  for (const y of [45, 46, 78, 79]) {
+    assert(litIn(160, y, 210, 1) > 200, `Bubble edge must be continuous at y=${y}`);
+    assert(alphaAt(300, y) >= 180, `Bubble edge must be visible against the scene at y=${y}`);
+  }
+  assert(alphaAt(300, 45) > alphaAt(300, 78), "Outgoing edge should be brighter");
+  assert.equal(alphaAt(300, 47), 0, "Lens bubbles are outlines, not opaque fills");
   assert(litIn(12, 81, 24, 27) > 30, "Missing incoming focus indicator");
 });
 await gesture("up");
@@ -251,13 +276,14 @@ assert.equal((await frame()).title, "Send · Maya");
 assert.match((await frame()).context, /prototype too/);
 assert.match((await frame()).footer, /Tap  Send now/);
 const first = (await frame()).body;
-assert.doesNotMatch((await frame()).badge, /^AI /);
+if (expectReplyIdeas) assert.match((await frame()).badge, /^AI (…|ready)/);
+else assert.doesNotMatch((await frame()).badge, /^AI /);
 await shot("04-quick-reply", (litIn) => {
   assert(litIn(12, 253, 200, 35) > 100, "Missing primary Send affordance");
   assert(litIn(224, 253, 330, 35) > 80, "Missing secondary review gestures");
 });
 const chosen = (expectReplyIdeas
-  ? await swipeToIdea(({ badge, body }) => /^AI /.test(badge) && /prototype/i.test(body))
+  ? await swipeToIdea(({ badge, body }) => generatedIdea(badge) && /prototype/i.test(body))
   : await gesture("down")).body;
 assert.notEqual(chosen, first);
 await shot("05-second-idea");
@@ -331,8 +357,8 @@ await gesture("up");
 await tap();
 assert.equal((await frame()).title, "Send · Build night");
 if (expectReplyIdeas)
-  await swipeToIdea(({ badge, body }) => /^AI /.test(badge) && /river cafe|6:30/i.test(body));
-assert.match((await swipeToIdea(({ badge, body }) => !/^AI /.test(badge) && /6:30/.test(body))).body, /6:30/);
+  await swipeToIdea(({ badge, body }) => generatedIdea(badge) && /river cafe|6:30/i.test(body));
+assert.match((await swipeToIdea(({ badge, body }) => !generatedIdea(badge) && /6:30/.test(body))).body, /6:30/);
 await shot("10-plan-idea");
 await back();
 await back();

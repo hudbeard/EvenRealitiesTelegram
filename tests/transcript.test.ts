@@ -115,6 +115,23 @@ test("one inbox tap opens a chronological transcript; only the focused row is se
   }
 });
 
+test("the search end slot distinguishes reaching the end from finding no matches", async () => {
+  const h = demoHarness();
+  try {
+    await h.app.start();
+    await h.app.openChat(h.app.chats.find((c) => c.id === "demo:crew")!, "River Cafe");
+    await h.app.input("down");
+    assert.match(h.app.frame.body, /End of search results/);
+    assert.match(h.app.frame.footer, /Clear search/);
+    await h.app.input("up");
+    assert.match(h.app.frame.transcript?.find((row) => row.focused)?.preview ?? "", /River Cafe/);
+    await h.app.openChat(h.app.chat!, "rainbow bicycles");
+    assert.match(h.app.frame.body, /No messages match your search/);
+  } finally {
+    h.close();
+  }
+});
+
 test("opening actions or a reply from search does not acknowledge a result", async () => {
   const h = demoHarness();
   try {

@@ -44,7 +44,7 @@ export function page(frame: Frame) {
   const y = frame.context ? 82 : 51;
   const height = 245 - y;
   const badge = displayBadge(frame);
-  const badgeWidth = frame.split?.summary ? 180 : 106;
+  const badgeWidth = frame.split?.summary || badge.startsWith("AI ") ? 180 : 106;
   const badgeX = 565 - badgeWidth;
   const titleX = transcript ? 12 : 46;
   const titleWidth = (badge ? badgeX - 8 : 564) - titleX;
@@ -117,8 +117,10 @@ export function page(frame: Frame) {
     // Seven 27px firmware lines plus three bubble edges and two gaps fit
     // above the isolated footer at y=253. The outside gutters hold focus.
     const lineHeight = 27;
-    const paddingLength = 1;
-    const borderWidth = 1;
+    // Trade the old 1px uniform padding for a second outline pixel. The
+    // effective inset stays at 2px so all seven firmware lines still fit.
+    const paddingLength = 0;
+    const borderWidth = 2;
     const inset = paddingLength + borderWidth;
     let top = 45;
     let focus: TextContainerProperty | undefined;
@@ -132,7 +134,7 @@ export function page(frame: Frame) {
         text(
           12 + index, `transcript${index}`, row.outgoing ? 546 - width : 36,
           top, width, height, padded.join("\n"), row.focused ? 4 : 3,
-          { paddingLength, borderWidth, borderRadius: 8, borderColor: row.outgoing ? 3 : 2 },
+          { paddingLength, borderWidth, borderRadius: 8, borderColor: row.outgoing ? 9 : 7 },
         ),
       );
       if (row.focused) {

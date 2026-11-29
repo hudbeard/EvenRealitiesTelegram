@@ -5,16 +5,19 @@ const port = Number(process.env.FIELDLINE_GUARD_PORT || 13004);
 const backend = Number(process.env.PERSONAL_PORT || 13003);
 const originsFile = process.env.FIELDLINE_ORIGINS_FILE;
 const voiceEnabled = process.env.FIELDLINE_PUBLIC_DICTATION === 'true';
+const judgeEnabled = process.env.FIELDLINE_JUDGE_REPLIES === 'true';
 const voiceLimit = 320_000; // Keep in sync with server/personal/local-speech.ts.
-let voiceInFlight = 0;
-const disclosure = voiceEnabled
+let voiceInFlight = 0, judgeInFlight = 0, requests = 0, judgeRequests = 0, windowEnd = 0;
+const disclosure = (voiceEnabled
   ? 'Synthetic judge preview · Dictation is optional. Audio travels through this HTTPS proxy and is transcribed on the demo server; no audio or transcript is saved by Fieldline. No Telegram account, login, or message writes.'
-  : 'Synthetic judge preview · Browse only. No Telegram account, login, microphone, or message writes.';
+  : `Synthetic judge preview · ${judgeEnabled ? 'Draft only' : 'Browse only'}. No Telegram account, login, microphone, or message writes.`) +
+  (judgeEnabled ? ' Live AI reply ideas use fixed fictional messages only, never your draft or dictation. Open Maya and tap her message; swipe once AI is ready.' : '');
 const page = readFileSync(process.env.FIELDLINE_PAGE, 'utf8').replace(/<body(?:\s[^>]*)?>/i, tag => tag + '<style>#app details,#app .intro,#app .hint{display:none!important}#demo-scope{padding:12px;text-align:center;background:#16233a;color:#fff;font:15px system-ui}</style><aside id="demo-scope">' + disclosure + '</aside>');
 if (!page.includes('id="demo-scope"')) throw new Error('Unexpected release HTML');
-const staticAsset = /^\/(?:assets\/(?:glasses|dist)-[a-zA-Z0-9_-]+\.(?:js|css)|g2\/icons\/[a-z_]+\.png)$/;
+const staticAsset = /^\/(?:assets\/(?:glasses|dist)-[a-zA-Z0-9_-]+\.(?:js|css)|assets\/pcm-worklet-[a-zA-Z0-9_-]+\.js|g2\/icons\/[a-z_]+\.png)$/;
 const fixture = 'demo(?::|%3[Aa])(?:maya|crew|design)';
 const history = new RegExp(`^/api/glasses/chats/${fixture}/messages$`);
+const judgeRoute = /^\/api\/glasses\/chats\/demo(?::|%3[Aa])(?:maya|crew)\/reply-ideas$/;
 const get = /^\/api\/(?:health|brief|glasses\/(?:dialogs|saved))$/;
 const post = /^\/api\/(?:pair(?:\/(?:approve|status))?|logout)$/;
 const baseHeaders = {'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow','Cache-Control':'no-store','Vary':'Origin'};
@@ -28,6 +31,9 @@ const isConfiguredOrigin = (origin) => {
   return origins.includes(origin);
 };
 const server = http.createServer({requestTimeout: 12_000, headersTimeout: 8_000, maxHeaderSize: 8192}, (req, res) => {
+  const now = Date.now();
+  if (now >= windowEnd) { requests = 0; judgeRequests = 0; windowEnd = now + 10_000; }
+  if (++requests > 200) { res.setHeader('Connection', 'close'); return deny(res, 429, 'Preview busy. Try again shortly.'); }
   const raw = req.url || '';
   const path = raw.split('?')[0];
   const { method } = req;
@@ -39,8 +45,11 @@ const server = http.createServer({requestTimeout: 12_000, headersTimeout: 8_000,
   const asset = (method === 'GET' || method === 'HEAD') && staticAsset.test(path);
   const preflight = method === 'OPTIONS';
   const apiMethod = preflight ? req.headers['access-control-request-method'] : method;
+  if (!asset && raw !== path && !(history.test(path) && /^\?(?:search=(?:&before=\d{1,15})?|before=\d{1,15})$/.test(raw.slice(path.length))))
+    return deny(res, 404, 'Query not available in the synthetic demo.');
   const voice = voiceEnabled && raw === '/api/transcribe' && apiMethod === 'POST';
-  if (!voice && !asset && !api(apiMethod, path)) return deny(res, 404, 'Not available in the synthetic demo. No action was taken.');
+  const judge = judgeEnabled && apiMethod === 'POST' && judgeRoute.test(raw);
+  if (!voice && !judge && !asset && !api(apiMethod, path)) return deny(res, 404, 'Not available in the synthetic demo. No action was taken.');
   let originHeaders = {};
   if (!asset && (req.headers.origin !== undefined || voice)) {
     if (!isConfiguredOrigin(req.headers.origin)) return deny(res, 403, 'This display origin is not configured.');
@@ -52,19 +61,22 @@ const server = http.createServer({requestTimeout: 12_000, headersTimeout: 8_000,
     return res.writeHead(204, {...baseHeaders, ...originHeaders, Vary:'Origin, Access-Control-Request-Method, Access-Control-Request-Headers', 'Access-Control-Allow-Methods':apiMethod, 'Access-Control-Allow-Headers':'Authorization, Content-Type'}).end();
   }
   let uploadTimer;
-  if (voice) {
+  if (voice || judge) {
     const rejectUpload = (status, message) => {
       res.setHeader('Connection', 'close');
       return deny(res, status, message);
     };
     if (!/^Bearer [a-f0-9]{64}$/i.test(req.headers.authorization || '')) return rejectUpload(401, 'Pair the display first.');
-    if (!/^application\/octet-stream$/i.test(req.headers['content-type'] || '') || (req.headers['content-encoding'] && req.headers['content-encoding'] !== 'identity'))
-      return rejectUpload(415, 'Expected uncompressed raw audio.');
-    if (Number(req.headers['content-length']) > voiceLimit) return rejectUpload(413, 'Recording is too long.');
-    if (voiceInFlight >= 2) return rejectUpload(429, 'Dictation is busy. Try again shortly.');
-    voiceInFlight++;
-    uploadTimer = setTimeout(() => rejectUpload(408, 'Audio upload timed out.'), 4000).unref();
-    res.once('close', () => { clearTimeout(uploadTimer); voiceInFlight--; });
+    const type = voice ? /^application\/octet-stream$/i : /^application\/json(?:\s*;\s*charset=utf-8)?$/i;
+    if (!type.test(req.headers['content-type'] || '') || (req.headers['content-encoding'] && req.headers['content-encoding'] !== 'identity'))
+      return rejectUpload(415, 'Unexpected or compressed request content.');
+    if (Number(req.headers['content-length']) > (voice ? voiceLimit : 128)) return rejectUpload(413, 'Request too large.');
+    if (voice ? voiceInFlight >= 2 : judgeInFlight >= 6 || ++judgeRequests > 30)
+      return rejectUpload(429, 'Preview is busy. Try again shortly.');
+    if (voice) voiceInFlight++;
+    else judgeInFlight++;
+    uploadTimer = setTimeout(() => rejectUpload(408, 'Upload timed out.'), voice ? 4000 : 2000).unref();
+    res.once('close', () => { clearTimeout(uploadTimer); if (voice) voiceInFlight--; else judgeInFlight--; });
   } else if (method === 'POST' && !/^application\/json(?:\s*;.*)?$/i.test(req.headers['content-type'] || '')) {
     return deny(res, 415, 'Expected JSON.');
   }
@@ -72,10 +84,10 @@ const server = http.createServer({requestTimeout: 12_000, headersTimeout: 8_000,
   for (const name of ['authorization','content-type','if-modified-since','if-none-match']) {
     if (req.headers[name] !== undefined) headers[name] = req.headers[name];
   }
-  if (voice) headers.origin = req.headers.origin;
+  if (voice) headers.origin = process.env.PERSONAL_ORIGIN; // Public Origin already checked above.
   let length = 0;
   const chunks = [];
-  const limit = voice ? voiceLimit : 1024;
+  const limit = voice ? voiceLimit : judge ? 128 : 1024;
   req.on('error', () => res.destroy());
   req.on('data', chunk => {
     length += chunk.length;
@@ -83,7 +95,7 @@ const server = http.createServer({requestTimeout: 12_000, headersTimeout: 8_000,
     if (length <= limit) chunks.push(chunk);
     else {
       clearTimeout(uploadTimer);
-      if (voice) res.setHeader('Connection', 'close');
+      if (voice || judge) res.setHeader('Connection', 'close');
       deny(res, 413, 'Request too large.');
     }
   });
@@ -101,10 +113,18 @@ const server = http.createServer({requestTimeout: 12_000, headersTimeout: 8_000,
     } else if (method === 'POST') {
       let parsed;
       try { parsed = JSON.parse(Buffer.concat(chunks)); } catch { return deny(res, 400, 'Expected a JSON object.'); }
-      const key = path.endsWith('/approve') ? 'code' : path.endsWith('/status') ? 'id' : undefined;
-      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).length !== Number(Boolean(key)) ||
-          (key && (typeof parsed[key] !== 'string' || !(key === 'code' ? /^\d{6}$/ : /^[a-f0-9]{64}$/).test(parsed[key])))) return deny(res, 400, 'Invalid synthetic pairing request.');
-      body = JSON.stringify(key ? {[key]:parsed[key]} : {});
+      if (judge) {
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).length !== 2 ||
+            !Number.isSafeInteger(parsed.messageId) || parsed.messageId < 1 || parsed.messageId > 999 ||
+            typeof parsed.revision !== 'string' || !/^[a-f0-9]{64}$/.test(parsed.revision))
+          return deny(res, 400, 'Invalid fixture reference.');
+        body = JSON.stringify({messageId:parsed.messageId,revision:parsed.revision});
+      } else {
+        const key = path.endsWith('/approve') ? 'code' : path.endsWith('/status') ? 'id' : undefined;
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).length !== Number(Boolean(key)) ||
+            (key && (typeof parsed[key] !== 'string' || !(key === 'code' ? /^\d{6}$/ : /^[a-f0-9]{64}$/).test(parsed[key])))) return deny(res, 400, 'Invalid synthetic pairing request.');
+        body = JSON.stringify(key ? {[key]:parsed[key]} : {});
+      }
       headers['content-length'] = Buffer.byteLength(body);
     }
     const upstream = http.request({hostname:'127.0.0.1',port:backend,path:history.test(path) ? raw : path,method,headers,timeout:voice ? 17_000 : 8_000}, reply => {

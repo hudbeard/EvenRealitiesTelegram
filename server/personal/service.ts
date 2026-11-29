@@ -113,7 +113,9 @@ export class PersonalService {
     action: PersonalAction,
     revision: string,
     accountScope = false,
+    requireDisplay?: () => void,
   ): Promise<{ status: string; result: unknown }> {
+    requireDisplay?.();
     if (!/^[a-zA-Z0-9-]{16,80}$/.test(id))
       throw new Problem(400, "Invalid confirmation ID.");
     if (
@@ -174,13 +176,15 @@ export class PersonalService {
           "Source changed since review. Read it again before acting.",
         );
     }
-    // Recheck after provider awaits: a parallel request may already have claimed this ID.
+    // Validation awaited the provider; a display may have expired or been revoked.
+    requireDisplay?.();
+    // A parallel request may already have claimed this ID.
     const claimed = this.store.db
       .prepare(
         "INSERT OR IGNORE INTO personal_actions VALUES(?,?,'sending',NULL,?)",
       )
       .run(id, hash, Date.now());
-    if (!claimed.changes) return this.act(id, action, revision, accountScope);
+    if (!claimed.changes) return this.act(id, action, revision, accountScope, requireDisplay);
     try {
       const receipt = await this.provider.write(action);
       const result =

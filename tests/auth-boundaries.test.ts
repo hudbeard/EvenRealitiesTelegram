@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { createServer as httpServer } from "node:http";
 import { resolve } from "node:path";
@@ -238,11 +238,7 @@ test("opt-in public dictation pipes authenticated PCM to the local CPU in memory
   assert.equal(result.headers.get("cache-control"), "no-store");
   assert.deepEqual(await result.json(), { text: "Private synthetic transcript." });
   assert.doesNotMatch(app.output(), /private-engine-diagnostic|Private synthetic transcript/);
-  for (const suffix of ["", "-wal", "-shm"]) {
-    const sqlite = await readFile(resolve(app.cwd, ".data/personal-demo.sqlite" + suffix));
-    assert.equal(sqlite.includes("Private synthetic transcript."), false);
-    assert.equal(sqlite.includes(Buffer.alloc(3200, 9)), false);
-  }
+  await assert.rejects(access(resolve(app.cwd, ".data")), { code: "ENOENT" });
 });
 
 test("preview dictation rejects wrong origin, non-audio, oversized input and excess inference", async (t) => {

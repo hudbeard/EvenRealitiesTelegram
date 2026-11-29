@@ -43,18 +43,39 @@ export async function transcribe(
   body.set("response_format", "json");
   const response = await apiFetch(url, {
     method: "POST",
+    redirect: "error",
     headers: key ? { authorization: `Bearer ${key}` } : {},
     body,
     signal: AbortSignal.timeout(20000),
   });
-  if (!response.ok)
+  if (!response.ok) {
+    await response.body?.cancel();
     throw new Problem(
       503,
       "Transcription failed. Nothing was sent to Telegram.",
     );
-  const result = (await response.json()) as { text?: unknown };
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw new Problem(503, "No usable transcript. Try again.");
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 64 * 1024) {
+        await reader.cancel();
+        throw new Problem(503, "Transcription response is too large.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const result = JSON.parse(Buffer.concat(chunks, bytes).toString("utf8")) as { text?: unknown } | null;
   if (
-    typeof result.text !== "string" ||
+    typeof result?.text !== "string" ||
     !result.text.trim() ||
     result.text.length > 4096
   )

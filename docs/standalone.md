@@ -1,39 +1,48 @@
-# Standalone Telegram glasses app
+# Architecture and data boundaries
 
-The primary entrypoint is glasses.html. src/glasses/controller.ts owns navigation and composition; src/glasses/main.ts binds the controller to Even Hub events, microphone capture and display containers. The optional phone workspace is not involved in the glasses smoke test.
+G2 or R1 input goes to an Even Hub WebView on the phone. The WebView uses the Fieldline HTTP API; in live mode, only the server talks to Telegram over MTProto. The glasses do not connect to Telegram or the network directly.
 
-## Architecture
+- [`glasses.html`](../glasses.html) is the display entry point. [`src/glasses/controller.ts`](../src/glasses/controller.ts) owns navigation and drafts; [`src/glasses/main.ts`](../src/glasses/main.ts) connects the SDK, display rendering, and microphone.
+- [`server/personal/index.ts`](../server/personal/index.ts) serves the frontend and API. The server holds Telegram API credentials, the authorized device session, and SQLite state. The display stores a revocable bearer token, not Telegram credentials. Treat the paired phone as trusted.
+- Live pairing requires a short code approved by the owner and a separate secret verifier held by the display. The optional QR login runs on a separate owner listener, not on the display API. See [linking, private HTTPS, CORS, and revocation](account-linking.md).
+- The server resolves chats against the account’s dialogs and Saved Messages rather than accepting arbitrary Telegram peers. Writes require explicit confirmation. Reply, reaction, and save requests bind to the reviewed source revision. The SQLite operation ledger claims an operation ID before dispatch, preventing automatic redispatch when the result is uncertain.
 
-G2 / R1 gestures → Even App WebView → authenticated HTTPS API → personal Telegram MTProto session.
+Fieldline lists up to 100 recent dialogs and loads histories 40 messages at a time. Catch-up is limited to ten selected chats; the main inbox is not subject to that limit. In normal history the focused message is acknowledged once it is fully displayed, advancing Telegram’s read watermark on a best-effort basis. Search results are not acknowledged. The display labels unsupported media rather than playing it. Channel history shows supported sponsored text and redirects richer sponsored content to Telegram. There is no direct channel posting, media upload or playback, secret chat, call, contact discovery, forum-topic, edit, or delete support.
 
-The server owns Telegram credentials, the saved account session, peer resolution, history/search, read acknowledgements and writes. The client stores only a revocable random bearer token. The phone provides Even Hub/Bluetooth hosting and initial account/pairing support. G2 has no independent network client in this SDK environment.
+## Server modes and packaging
 
-The account browser currently lists the most recent 100 account dialogs. Histories load 40 messages per page, with older-page navigation and server-side text search. Catch-up is optional and restricted to ten selected chats; this restriction does not limit the main chat browser. Read state advances when a message is fully on screen in a thread (a long message when its last page is reached; search results are not marked), always forward-only and best-effort. Reading a newer Telegram message advances the account's read watermark normally.
+Use `npm run personal:demo` for the [local simulator](../README.md#try-it-locally). After both builds, `npm start -- --public-demo` starts a distinct synthetic mode with no Telegram account or owner login. The Docker image defaults to public-demo mode. `npm start -- --live` is for a private single-owner service only. See the [synthetic hosting guide](account-linking.md#temporary-public-demo-including-a-shared-vps) before exposing any demo; do not expose the simulator automation port.
 
-Direct channel posting is not offered. Channel text histories request sponsored content and display supported sponsored text before proceeding; rich sponsored media causes an explicit Telegram fallback. Regular media is labelled rather than played. Secret chats, calls, media upload/playback, contact discovery, forum topics, editing and deletion are not implemented.
+To package for a phone, install the tooling with `npm ci --prefix .tooling`, then run `FIELDLINE_BACKEND_URL=https://your-private-host.example npm run pack`. The packer whitelists only that origin. Set `PERSONAL_ORIGIN` on the server to the actual WebView origin, which can differ from the destination. `FIELDLINE_VOICE=false` omits the microphone permission when packaging without dictation. A package pointing at desktop localhost will not reach that computer from a phone.
 
-## Production server
+## Dictation
 
-The server requires an explicit mode. Use `npm run personal:demo` for local synthetic use, or `npm start -- --public-demo` after both builds for a credential-free demo behind HTTPS. The Docker image defaults to public-demo mode. Use `npm start -- --live` only on a private single-owner server. See [account linking and deployment](account-linking.md) for exact settings, TLS/CORS, QR setup and unpairing. Do not expose the simulator's automation port.
+Dictation requires consent and a separate recording gesture. Private [whisper.cpp setup](../deploy/preview/DICTATION.md) sends short PCM clips to your Fieldline server during recording for provisional text; cancelling discards the new draft but cannot recall clips already sent. Voice search, optional `STT_API_URL` transcription, and guarded public-demo dictation send only on Finish. When configured, the external speech provider receives a WAV copy of the finished recording. `STT_API_KEY` and `STT_MODEL` are server settings. The transcript opens in an editable draft and never sends a message on its own. See [dictation verification](dictation-verification.md) for injected-audio and inference results.
 
-## Authenticated glasses API
+## Reply ideas
 
-- GET /api/glasses/dialogs — recent account conversations and catch-up selection.
-- GET /api/glasses/saved — resolve the owner's Saved Messages chat.
-- GET /api/glasses/chats/:id/messages?search=&before= — history, revision digests, sponsored messages, older-page availability.
-- POST /api/glasses/chats/:id/read — acknowledge a displayed message.
-- POST /api/glasses/action — confirmed send/reply/react/save with operationId, action, source revision and confirmed:true.
-- GET /api/brief; POST /api/watch and /api/checkpoint — optional source-linked catch-up.
-- POST /api/transcribe — optional raw 16kHz mono signed16 PCM, at most 30 seconds, returned as a draft only.
+Built-in replies work without a model. For private model suggestions, set `REPLY_AI_URL` to the full OpenAI-compatible `/v1/chat/completions` URL with JSON Schema output and set `REPLY_AI_MODEL`. Prefer a loopback provider. `REPLY_AI_KEY` is optional. To use a non-loopback HTTPS provider, the owner must opt into sharing the selected incoming message with `REPLY_AI_ALLOW_EXTERNAL=true`. Fieldline skips messages over 1,200 UTF-8 bytes instead of truncating them. It does not send the rest of the conversation. Suggestions never replace the draft, move the selection, or send automatically.
 
-Telegram QR sign-in is opt-in on a separate loopback-only owner listener and requires owner authentication. No login or approval credentials are accepted by the live display listener. Display pairing starts with `POST /api/pair` and polls `POST /api/pair/status` with the secret verifier in the request body. All account endpoints require a display bearer token. Chat access is resolved against the owner's dialogs or own self-chat; arbitrary peer strings are rejected. New message sends use messageId:0 and account scope. Replies, reactions and saves bind to the reviewed source digest. The durable SQLite operation ledger binds an ID to its payload and claims it once before dispatch. Uncertain results cannot automatically dispatch again with that operation ID.
+The ordinary public demo does not use the private provider settings. The optional judge integration is separate and restricted to approved synthetic fixture messages, not account messages or visitor text.
 
-## Speech
+For the opt-in integration test, run a local OpenAI-compatible model server. The recorded test used [llama.cpp b12845](https://github.com/ggml-org/llama.cpp/releases/tag/b12845) and [Qwen2.5-1.5B-Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf):
 
-Configure a Whisper-compatible multipart endpoint through STT_API_URL, STT_API_KEY and STT_MODEL. The server wraps G2 PCM in a WAV container; audio is not written to disk. Audio is transmitted to the configured provider. The returned transcript becomes a draft and still requires glasses review plus confirmation. Without speech configuration, use built-in or model-backed replies. Dictating a new message and voice search require speech setup. Live capture/transcription requires hardware/provider verification.
+```sh
+llama-server --model /path/to/qwen2.5-1.5b-instruct-q4_k_m.gguf \
+  --alias fieldline-local --host 127.0.0.1 --port 19701 --ctx-size 2048 \
+  --parallel 1 --no-cache-prompt --log-disable
+```
 
-## Verified November 24
 
-28 tests and both builds passed at that time. The official simulator verifies direct inbox entry, blank gesture capture, two-tap reply confirmation, cancellation, inline receipts, local-model suggestions, Saved Messages, and reactions. Microphone and transcription logic are tested with synthetic PCM. The app stops microphone capture when leaving the foreground and resumes input on return. Closing a contextual menu leaves the conversation active. Hardware behavior remains unverified.
+```sh
+FIELDLINE_TEST_REPLY_AI_URL=http://127.0.0.1:19701/v1/chat/completions \
+  ./node_modules/.bin/tsx --test --test-name-pattern='local GGUF' tests/auth-boundaries.test.ts
+```
 
-No real Telegram receipt, live speech receipt or DoraHacks submission is claimed.
+## Storage and retention
+
+Run one server process per private data directory. Stop it before copying the SQLite database and its WAL sidecars. Protect them like the Telegram session. Public preview state is in memory only.
+
+The action ledger stores operation IDs, payload digests, status, receipt metadata, and timestamps, not messages or drafts. Do not prune live ledger rows: deleting an ID lets a repeated confirmation dispatch again. Check uncertain delivery in Telegram before confirming another send. Old prototype tables, if present, are left untouched and never queried.
+
+See [verification](quality-checks.md) for the current test procedure and what it does not cover.

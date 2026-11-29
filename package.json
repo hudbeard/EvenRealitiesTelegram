@@ -5,13 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "server": "tsx server/index.ts",
     "build": "tsc --noEmit && vite build",
     "test": "tsx --test tests/*.test.ts",
-    "simulate": "node .tooling/node_modules/@evenrealities/evenhub-simulator/bin/index.js http://127.0.0.1:3001 --automation-port 9898",
     "pack": "node scripts/pack.mjs",
-    "test:simulator": "node scripts/simulator-smoke.mjs",
-    "telegram:check": "node scripts/check-telegram.mjs",
     "personal:demo": "tsx server/personal/index.ts --demo",
     "personal:server": "tsx server/personal/index.ts --live",
     "personal:login": "tsx scripts/personal-login.ts",

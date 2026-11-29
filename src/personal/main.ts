@@ -679,25 +679,17 @@ function screen() {
         .join("\n\n"),
       footer: "Swipe to choose / Tap to review",
     };
-  if (stage === "preview")
+  if (stage === "preview") {
+    const lines = wrap(previewText());
     return {
       title: tag + "REVIEW / " + pending!.kind.toUpperCase(),
-      body: wrap(
-        `TO ${activeChat!.title}\nMessage #${active!.id}\n\n${pending!.kind === "reply" ? pending!.text : pending!.kind === "save" ? "Forward to your Saved Messages" : "React with thumbs up"}`,
-      )
-        .slice(page * 6, page * 6 + 6)
-        .join("\n"),
+      body: lines.slice(page * 6, page * 6 + 6).join("\n"),
       footer:
-        page <
-        Math.ceil(
-          wrap(
-            `TO ${activeChat!.title}\nMessage #${active!.id}\n\n${pending!.kind === "reply" ? pending!.text : pending!.kind === "save" ? "Forward to your Saved Messages" : "React with thumbs up"}`,
-          ).length / 6,
-        ) -
-          1
+        page < Math.ceil(lines.length / 6) - 1
           ? "Swipe to finish reading before send"
           : "Tap to CONFIRM / Double tap cancel",
     };
+  }
   return {
     title: tag + "ACTION RESULT",
     body: wrap(outcome).slice(0, 6).join("\n"),
@@ -981,13 +973,6 @@ async function openSource(chatId: string, id: number) {
     stage = sourceAds.length ? "sponsored" : "source";
     page = 0;
     render();
-    el("messages")
-      .querySelectorAll<HTMLElement>("[data-message-id]")
-      .forEach((b) => {
-        const on = Number(b.dataset.messageId) === active!.id;
-        b.classList.toggle("selected", on);
-        b.setAttribute("aria-pressed", String(on));
-      });
     if (stage === "source" && wrap(sourceText()).length <= 6)
       await api(`/chats/${encodeURIComponent(chatId)}/read`, { messageId: id });
   } finally {
@@ -1214,14 +1199,6 @@ el("disconnect").onclick = () =>
     setView("catchup");
     render();
   });
-document.querySelectorAll<HTMLButtonElement>("[data-draft]").forEach(
-  (b) =>
-    (b.onclick = () => {
-      (el("draft") as HTMLTextAreaElement).value = b.dataset.draft!;
-      if (activeChat) chatDrafts.set(activeChat.id, draft());
-      syncUI();
-    }),
-);
 document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach(
   (b) =>
     (b.onclick = () => {

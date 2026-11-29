@@ -1,8 +1,6 @@
 # Fieldline build plan
 
-Prepared November 18, 2026. This is proposed behavior and verification work; none has been implemented or tested.
-
-Historical pre-build plan. As of November 23, the tap-based application, backend, seven tests, official simulator journey, and local package are implemented. See README.md and the current verification artifacts for actual behavior. Voice remains unimplemented. The original plan below is retained as preparation disclosure, not a claim about current completion.
+Prepared November 18, 2026. This document records the proposed crew-bot design before the build window. It is retained for disclosure; see the [README](../README.md) for the current personal-account app.
 
 ## Product wedge
 
