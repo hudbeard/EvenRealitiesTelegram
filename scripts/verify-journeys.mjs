@@ -194,6 +194,13 @@ async function verify() {
   await app("client-states", "--demo", {}, (origin) =>
     check("Mobile loading, recovery, and asynchronous AI states", ["tests/client-polish-browser.mjs", origin]),
   );
+  await app("companion-visual", "--demo", {}, (origin) =>
+    check("Companion visual evidence on phone and desktop", [
+      "tests/companion-visual.mjs",
+      origin,
+      join(artifacts, "companion"),
+    ]),
+  );
   await app("lens", "--demo", ai, async (origin) => {
     const automationPort = String(await port());
     const simulator = `http://127.0.0.1:${automationPort}`;
