@@ -191,6 +191,9 @@ async function verify() {
       },
     ),
   );
+  await app("client-states", "--demo", {}, (origin) =>
+    check("Mobile loading, recovery, and asynchronous AI states", ["tests/client-polish-browser.mjs", origin]),
+  );
   await app("lens", "--demo", ai, async (origin) => {
     const automationPort = String(await port());
     const simulator = `http://127.0.0.1:${automationPort}`;

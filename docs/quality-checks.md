@@ -16,7 +16,7 @@ node scripts/verify-journeys.mjs
 
 ## Add real speech and AI inference
 
-The default run checks built-in replies. To exercise server-generated suggestions, start a local Qwen server as described in the [README](../README.md). For speech, use whisper.cpp, the Tiny English model, and the [public-domain PCM fixture](../deploy/preview/DICTATION.md).
+The default run checks built-in replies. To exercise server-generated suggestions, start a [local Qwen server](standalone.md#reply-ideas). For speech, use whisper.cpp, the Tiny English model, and the [public-domain PCM fixture](../deploy/preview/DICTATION.md).
 
 ```sh
 export FIELDLINE_TEST_REPLY_AI_URL=http://127.0.0.1:19701/v1/chat/completions
@@ -37,6 +37,7 @@ Run the full checks above so the AI and draft captures exist. The video renderer
 For the walkthrough, the simulator can instead dictate a reply to Maya. On macOS, generate the matching synthetic fixture before running the journeys:
 
 ```sh
+mkdir -p artifacts
 say -v Samantha -r 115 -o artifacts/demo-voice.aiff \
   'Yes, I can bring the prototype. What time should I be there?'
 ffmpeg -i artifacts/demo-voice.aiff -af apad=pad_dur=0.7 \

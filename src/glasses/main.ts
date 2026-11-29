@@ -173,11 +173,7 @@ function render(frame: Frame) {
     "./g2/icons/" + frame.icon + ".png";
   renderVoiceControls();
   renderComposer();
-  if (enteringDraft) {
-    // Glasses gestures must not summon the phone’s keyboard.
-    if (!display) draftText.focus({ preventScroll: true });
-    el("composer").scrollIntoView({ block: "nearest" });
-  }
+  if (enteringDraft) el("composer").scrollIntoView({ block: "nearest" });
   if (synthetic && !app.publicPreview) {
     const sensitive = frame.compose || (voiceStage === "listening" && !!liveWords);
     console.log("GLASSES_FRAME", JSON.stringify(sensitive ? { ...frame, body: "[draft text hidden]" } : frame));
@@ -406,13 +402,19 @@ async function input(event: Input, nativeIndex?: number) {
   }
   await app.input(event, nativeIndex);
 }
-controls.forEach((b) => (b.onclick = () => safe(() => input(b.dataset.input as Input))));
+async function browserInput(event: Input) {
+  const returningToEdit = event === "back" && voiceStage === "idle" && app.mode !== "draft";
+  await input(event);
+  if (returningToEdit && app.mode === "draft" && !el("composer").hidden)
+    draftText.focus({ preventScroll: true });
+}
+controls.forEach((b) => (b.onclick = () => safe(() => browserInput(b.dataset.input as Input))));
 host.querySelector("nav")!.addEventListener("keydown", (event) => {
   const key = (event as KeyboardEvent).key;
   const gesture = key === "ArrowUp" ? "up" : key === "ArrowDown" ? "down" : key === "Escape" ? "back" : undefined;
   if (!gesture) return;
   event.preventDefault();
-  safe(() => input(gesture));
+  safe(() => browserInput(gesture));
 });
 const mic = new GlassesMicrophone({
   control: async (enabled, signal) => {
@@ -563,8 +565,15 @@ function renderComposer() {
   (el("draft-review") as HTMLButtonElement).disabled = !app.draftReady;
 }
 draftText.oninput = () => { if (!el("composer").hidden) app.editDraftText(draftText.value); };
-el("reply-draft").onclick = () => { if (!app.busy && !el("thread-compose").hidden) app.openThreadDraft(); };
-el("new-draft").onclick = () => { if (!app.busy && !el("thread-compose").hidden) app.openThreadDraft(true); };
+function openBrowserDraft(isNew: boolean) {
+  if (app.busy || el("thread-compose").hidden) return;
+  app.openThreadDraft(isNew);
+  // A deliberate browser edit opens the keyboard; a dictation result or
+  // a glasses event does not.
+  if (!el("composer").hidden) draftText.focus({ preventScroll: true });
+}
+el("reply-draft").onclick = () => openBrowserDraft(false);
+el("new-draft").onclick = () => openBrowserDraft(true);
 el("draft-back").onclick = () => safe(() => input("back"));
 el("draft-review").onclick = () => {
   if (app.busy || el("composer").hidden) return;

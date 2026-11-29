@@ -2,9 +2,9 @@
 
 Read and reply to your personal Telegram chats on Even Realities G2, using the glasses or the R1 ring. Chats with unread messages appear first. Swipe through a conversation, review a reply before sending it, or open a Catch-up card to jump to the message behind a plan change or question.
 
-![Fieldline’s synthetic unread inbox on the Even Hub simulator](docs/media/glasses-home.png)
+![The G2 simulator shows Maya's message on the left and the owner's on the right](docs/media/glasses-thread.png)
 
-[Watch the simulator demo](docs/media/fieldline-glasses-demo.mp4) · [Follow the walkthrough](DEMO_WALKTHROUGH.md)
+[Watch the 46-second demo](docs/media/fieldline-glasses-demo.mp4) · [Follow the walkthrough](DEMO_WALKTHROUGH.md)
 
 ## Try it locally
 
@@ -40,7 +40,7 @@ npm run server:build
 node scripts/check-docs.mjs
 ```
 
-The docs check verifies inline local Markdown links and image paths against tracked files, including heading anchors in Markdown. External URLs are not probed by the test suite. Run [`glasses:test`](docs/glance-ui.md#reproduce) against a fresh local demo and simulator for the display journey. [Display](docs/glance-ui.md), [dictation](docs/dictation-verification.md), and [onboarding](docs/onboarding-verification.md) records identify what was actually tested. The simulator and browser use synthetic chats; the speech tests use injected audio. Physical G2/R1 behavior and delivery to a real Telegram account have not been verified.
+Run [the browser and simulator checks](docs/quality-checks.md) to verify onboarding, draft review, model replies, and dictation. The checks use sample chats and injected audio. They do not verify physical G2/R1 behavior or delivery to a real Telegram account.
 
 Built with the [Even Hub templates](https://github.com/even-realities/evenhub-templates), Even Hub SDK 0.0.16, simulator 0.9.5, CLI 0.2.0, and Teleproto. [MIT license](LICENSE). Fieldline is not affiliated with Telegram or Even Realities.
 

@@ -2,7 +2,7 @@
 
 Hudson Beard built Fieldline for the [Heads Up hackathon](https://dorahacks.io/hackathon/even-realities/detail), in the Messaging & News track. The build window opened November 23, 2026 at 08:00 UTC. The submission deadline was set for November 29 at 19:59 UTC. See the [build-period disclosure](README.md#build-period-disclosure) for the preparation that preceded it.
 
-- [Official-simulator video](docs/media/fieldline-glasses-demo.mp4), using synthetic conversations.
+- [46-second walkthrough](docs/media/fieldline-glasses-demo.mp4), using synthetic conversations in the official simulator and mobile browser mirror.
 - [Run the local demo](README.md#try-it-locally) without a Telegram account, API keys, or physical glasses.
 - [Walk through the inbox, reply review, and Catch-up](DEMO_WALKTHROUGH.md).
 
