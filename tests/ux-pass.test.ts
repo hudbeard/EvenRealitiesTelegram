@@ -261,8 +261,10 @@ test("ux must3: an idea too long for one screen goes to paginated review before 
     await h.app.start();
     await focusRow(h.app, "Maya");
     await h.app.input("tap");
-    await h.app.input("tap"); // AI idea first (arrives within 750 ms)
-    assert.match(h.app.frame.badge ?? "", /^AI 1 \//);
+    await h.app.input("tap"); // Built-in choice opens first.
+    await new Promise(resolve => setImmediate(resolve));
+    await h.app.input("down"); // Explicitly select the model's idea.
+    assert.match(h.app.frame.badge ?? "", /^AI 2 \//);
     assert.match(h.app.frame.footer, /Tap  Review/);
     h.tick(1000);
     await h.app.input("tap"); // to the full, paginated review

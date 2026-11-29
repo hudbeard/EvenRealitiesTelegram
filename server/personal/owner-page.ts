@@ -30,20 +30,26 @@ export function ownerPage(nonce: string) {
   }
   function update(view) {
     attempt = view.id;
-    if (view.state === 'done') return reset(view.pickedUp
-      ? 'Account linked. Start display pairing, then approve its code from your server.'
-      : 'Session saved, but Fieldline could not connect. Restart the live server.');
+    if (view.state === 'done') {
+      reset(view.pickedUp
+        ? 'Account linked. Start display pairing, then approve its code from your server.'
+        : 'Session saved, but Fieldline could not connect. Restart the live server.');
+      $('start').hidden = true;
+      return;
+    }
     if (view.state === 'awaiting_password') {
-      void cancel('Telegram requires two-step verification. Finish with the private terminal login command instead.');
+      void cancel('Telegram requires two-step verification. Stop the live service, then run npm run personal:login in a private terminal on your server.');
       return;
     }
     if (view.state === 'cancelled' || view.state === 'error') return reset(view.error?.message || 'Sign-in cancelled.');
-    $('cancel').hidden = false;
+    $('cancel').hidden = view.state === 'saving';
     if (view.state === 'qr' && view.qr) {
       if (version !== view.qrVersion) { $('qr').src = view.qr; version = view.qrVersion; }
       $('qr').hidden = false;
     } else clearQr();
-    $('status').textContent = view.state === 'qr' ? 'Scan and approve this device in Telegram.' : 'Waiting for Telegram…';
+    $('status').textContent = view.state === 'qr' ? 'Scan and approve this device in Telegram.'
+      : view.state === 'saving' ? 'Finishing account setup. This sign-in has already been approved in Telegram.'
+      : 'Waiting for Telegram…';
     const id = attempt;
     poll = setTimeout(async () => {
       try { const result = await api(id); if (attempt === id) update(result); }
@@ -53,7 +59,11 @@ export function ownerPage(nonce: string) {
   async function cancel(message) {
     const id = attempt;
     attempt = undefined; clearTimeout(poll); clearQr(); $('cancel').hidden = true;
-    try { await api(id + '/cancel', true); reset(message); }
+    try {
+      const view = await api(id + '/cancel', true);
+      if (view.state === 'cancelled') reset(message);
+      else update(view);
+    }
     catch (error) { reset('Unable to confirm cancellation. This attempt expires automatically.'); }
   }
   $('start').addEventListener('click', async () => {

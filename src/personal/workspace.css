@@ -1255,7 +1255,7 @@ textarea:disabled {
   color: #7d9d67;
   font-size: 9px;
 }
-.pair-panel > p:not(.eyebrow) {
+.pair-panel p:not(.eyebrow) {
   font-size: 11px;
   line-height: 1.7;
   color: #8e9d82;

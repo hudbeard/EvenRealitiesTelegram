@@ -6,7 +6,7 @@ import {
 } from "@evenrealities/even_hub_sdk";
 import { GlassesApp, type Frame, type Input, type VoiceIntent } from "./controller.js";
 import { GlassesDisplay, displayBadge, displayFooter } from "./display.js";
-import { clampLines } from "./text.js";
+import { clampLines, wrap } from "./text.js";
 import { GlassesMicrophone, VoiceLimitError, type VoiceMode } from "./voice.js";
 import { BrowserMicrophone } from "./browser-voice.js";
 import { PairingCountdown, formatRemaining } from "./pairing.js";
@@ -25,16 +25,27 @@ const host = document.getElementById("app")!;
 host.innerHTML = `<main>
   <header><span class="brand">FIELDLINE</span><span>Telegram for your glasses</span></header>
   <section class="intro"><p class="eyebrow">YOUR CONVERSATIONS. HEADS UP.</p><h1>Telegram lives here.</h1><p>Browse, read, write and respond using your G2 or R1 controls. This screen mirrors the glasses and can also control the preview.</p></section>
-  <section class="display" aria-label="Glasses display mirror"><div class="display-head"><img id="screen-icon" alt="" width="26" height="26"><h2 id="title"></h2><span id="badge"></span></div><div class="screen-content"><p id="context" hidden></p><pre id="body"></pre><div id="split" hidden><div id="rows"></div><div class="screen-preview"><strong id="preview-title"></strong><pre id="preview-detail"></pre></div></div></div><p id="footer"></p></section>
+  <section class="display" aria-label="Glasses display mirror"><div class="display-head"><img id="screen-icon" alt="" width="26" height="26"><h2 id="title"></h2><span id="badge"></span></div><div class="screen-content"><p id="context" hidden></p><pre id="body"></pre><ol id="transcript" class="transcript" aria-label="Visible messages" role="list" hidden></ol><div id="split" hidden><div id="rows"></div><div class="screen-preview"><strong id="preview-title"></strong><pre id="preview-detail"></pre></div></div></div><p id="footer"></p></section>
   <p id="status" role="status">Connecting…</p>
   <nav aria-label="Display controls"><button data-input="up" aria-label="Swipe up">↑<small>Previous</small></button><button data-input="tap">●<small>Tap / open</small></button><button data-input="down" aria-label="Swipe down">↓<small>Next</small></button><button data-input="back">↩<small>Double / back</small></button></nav>
   <p class="hint">Swipe to select · Tap to open · Double tap to go back</p>
+  <div id="thread-compose" class="compose-actions" aria-label="Compose in this chat" hidden>
+    <button type="button" id="reply-draft">Reply draft</button><button type="button" id="new-draft">New message</button>
+  </div>
   <section class="voice-panel" aria-label="Dictation" hidden id="voice-panel">
     <p id="voice-hint" role="status"></p>
+    <div id="live-panel" hidden><strong>Live words · may change</strong><p id="live-words" aria-live="polite" tabindex="0"></p></div>
     <button type="button" id="voice-start" hidden>Dictate with this device</button>
     <button type="button" id="voice-allow" hidden>Allow dictation</button>
     <button type="button" id="voice-finish" hidden>Finish recording</button>
     <button type="button" id="voice-cancel" hidden>Cancel dictation</button>
+  </section>
+  <section id="composer" class="composer" aria-label="Message draft" hidden>
+    <p id="draft-to"></p><p id="draft-reply" hidden></p>
+    <label for="draft-text">Message draft</label>
+    <textarea id="draft-text" rows="4" placeholder="Write your message…" aria-describedby="draft-status"></textarea>
+    <p id="draft-status"></p>
+    <div class="compose-actions"><button type="button" id="draft-review">Review</button><button type="button" id="draft-back">Back to chat</button></div>
   </section>
   <details><summary>Account setup & server</summary><p>The backend holds your personal Telegram session. Run <code>npm run personal:login</code> on your server, then approve the pairing code shown in your glasses with <code>npm run personal:approve -- CODE</code>. Never paste Telegram login codes into this page.</p><p>Dictation needs a configured speech-to-text service. Quick replies are available without it.</p><a href="personal.html">Open optional companion workspace</a></details>
 </main>`;
@@ -44,7 +55,8 @@ const session = new DisplaySession(localStorage);
 let health: Health | undefined;
 let voiceAllowed = false;
 let voiceStage: "idle" | "consent" | "starting" | "listening" | "processing" | "notice" = "idle";
-let activeVoice: { intent: VoiceIntent; source: "glasses" | "browser" } | undefined;
+let activeVoice: { intent: VoiceIntent; source: "glasses" | "browser"; live: boolean } | undefined;
+let liveWords = "", livePage: number | undefined;
 let bridge: EvenAppBridge | undefined,
   display: GlassesDisplay | undefined,
   running = true,
@@ -96,10 +108,12 @@ async function api(path: string, body?: unknown) {
   }
 }
 function render(frame: Frame) {
+  const enteringDraft = frame.compose && !current.compose;
   current = frame;
   el("title").textContent = frame.title;
   const head = el("title").parentElement!;
   head.classList.toggle("transcript-head", !!frame.transcript);
+  head.parentElement!.classList.toggle("chat-display", !!frame.transcript);
   let state = head.querySelector(".thread-state");
   if (!state) {
     state = document.createElement("span");
@@ -110,26 +124,26 @@ function render(frame: Frame) {
   el("badge").textContent = displayBadge(frame);
   el("context").textContent = frame.context ?? "";
   el("context").hidden = !!frame.transcript || !frame.context;
-  el("body").hidden = !!frame.split;
-  el("body").textContent = frame.body;
-  el("body").classList.toggle("review", frame.icon === "send");
-  el("body").classList.toggle("transcript", !!frame.transcript);
-  if (frame.transcript) {
-    el("body").replaceChildren(...frame.transcript.map(({ lines, focused }) => {
-      const row = document.createElement("span");
-      row.classList.toggle("focused", focused);
+  el("body").hidden = !!frame.split || !!frame.transcript;
+  el("body").textContent = frame.transcript ? "" : frame.body;
+  el("body").classList.toggle("review", frame.icon === "send" || !!frame.compose);
+  const transcript = el("transcript");
+  transcript.hidden = !frame.transcript;
+  transcript.replaceChildren(
+    ...(frame.transcript ?? []).map(({ preview, focused, outgoing, sender }) => {
+      const row = document.createElement("li");
+      row.className = `bubble ${outgoing ? "outgoing" : "incoming"}`;
       if (focused) {
-        const arrow = document.createElement("span");
-        arrow.className = "transcript-cursor";
-        arrow.setAttribute("aria-hidden", "true");
-        arrow.textContent = "▶";
-        row.append(arrow);
+        row.classList.add("focused");
         row.setAttribute("aria-current", "true");
       }
-      row.append(lines.join("\n"));
+      const label = document.createElement("strong");
+      label.className = "bubble-sender";
+      label.textContent = sender + ":";
+      row.append(label, preview.slice(label.textContent.length));
       return row;
-    }));
-  }
+    }),
+  );
   el("split").hidden = !frame.split;
   if (frame.split) {
     const split = frame.split;
@@ -148,13 +162,20 @@ function render(frame: Frame) {
     el("preview-detail").textContent = clampLines(split.detail, frame.context ? 3 : 4, 286);
   }
   const [primary, hints] = displayFooter(frame);
-  const action = document.createElement(frame.icon === "send" || frame.transcript ? "strong" : "span");
+  const action = document.createElement(frame.icon === "send" || frame.compose || frame.transcript ? "strong" : "span");
   action.textContent = primary;
   el("footer").replaceChildren(action, hints ? "  ·  " + hints : "");
   (el("screen-icon") as HTMLImageElement).src =
     "./g2/icons/" + frame.icon + ".png";
   renderVoiceControls();
-  if (synthetic && !app.publicPreview) console.log("GLASSES_FRAME", JSON.stringify(frame));
+  renderComposer();
+  if (enteringDraft) requestAnimationFrame(() => {
+    if (current.compose) el("composer").scrollIntoView({ block: "nearest" });
+  });
+  if (synthetic && !app.publicPreview) {
+    const sensitive = frame.compose || (voiceStage === "listening" && !!liveWords);
+    console.log("GLASSES_FRAME", JSON.stringify(sensitive ? { ...frame, body: "[draft text hidden]" } : frame));
+  }
   if (display && running) {
     queue = queue
       .then(async () => {
@@ -307,8 +328,14 @@ async function input(event: Input, nativeIndex?: number) {
   }
   if (mic.busy) {
     if (event === "back") await mic.cancel();
-    else if (event === "tap" && mic.recording && mic.mode === "toggle")
+    else if (event === "tap" && voiceStage === "listening" && mic.mode === "toggle")
       await mic.stop();
+    else if (voiceStage === "listening" && liveWords && (event === "up" || event === "down")) {
+      const last = Math.ceil(wrap(liveWords).length / 5) - 1;
+      const next = Math.max(0, Math.min(last, (livePage ?? last) + (event === "up" ? -1 : 1)));
+      livePage = next === last ? undefined : next;
+      renderListening(mic.mode!);
+    }
     return;
   }
   if (!session.token) {
@@ -378,19 +405,7 @@ const mic = new GlassesMicrophone({
   },
   listening: (mode) => {
     voiceStage = "listening";
-    render({
-      title: "Listening",
-      body:
-        activeVoice?.intent.purpose === "chats"
-          ? "Say a chat name."
-          : activeVoice?.intent.purpose === "messages"
-            ? "Say what to find in this chat."
-            : "Speak your message.",
-      footer:
-        (mode === "hold" ? "Release  Done" : "Tap  Done") +
-        "     Double tap  Cancel",
-      icon: "mic",
-    });
+    renderListening(mode);
   },
   processing: () => {
     voiceStage = "processing";
@@ -401,32 +416,22 @@ const mic = new GlassesMicrophone({
       icon: "mic",
     });
   },
-  transcribe: async (pcm, signal) => {
-    const response = await fetch(apiBase + "/api/transcribe", {
-      method: "POST",
-      credentials: "omit",
-      redirect: "error",
-      headers: {
-        authorization: "Bearer " + session.token,
-        "content-type": "application/octet-stream",
-      },
-      body: pcm,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(22000)]),
-    });
-    if (response.status === 401) {
-      voiceAllowed = false;
-      session.clear();
-      throw Object.assign(new Error("Display session expired. Tap to pair again."), { status: 401 });
+  transcribe: (pcm, signal) => transcribePCM(pcm, signal, false),
+  transcribePartial: (pcm, signal) => transcribePCM(pcm, signal, true),
+  provisional: (text) => {
+    if (running && voiceStage === "listening") {
+      liveWords = text;
+      renderListening(mic.mode!);
     }
-    const result = await response.json();
-    if (!response.ok || typeof result.text !== "string" || !result.text.trim())
-      throw new Error("No transcript was returned. Try again or use Quick Replies.");
-    return result.text;
   },
   draft: (text) => {
-    activeVoice!.intent.prepare();
+    if (!running || !activeVoice || activeVoice.intent.prepare() === false) {
+      dismissVoice();
+      return Promise.resolve();
+    }
     voiceStage = "idle";
     activeVoice = undefined;
+    liveWords = "";
     return app.voiceText(text);
   },
   restore: () => dismissVoice(),
@@ -436,10 +441,45 @@ const browserMic = new BrowserMicrophone((pcm) => {
   if (activeVoice?.source === "browser") mic.accept(pcm);
 });
 
+async function transcribePCM(pcm: Uint8Array<ArrayBuffer>, signal: AbortSignal, partial: boolean) {
+  const response = await fetch(apiBase + "/api/transcribe" + (partial ? "/partial" : ""), {
+    method: "POST", credentials: "omit", redirect: "error",
+    headers: { authorization: "Bearer " + session.token, "content-type": "application/octet-stream" },
+    body: pcm,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(partial ? 5500 : 22000)]),
+  });
+  if (response.status === 401 && !partial && !signal.aborted) {
+    voiceAllowed = false;
+    session.clear();
+    throw Object.assign(new Error("Display session expired. Tap to pair again."), { status: 401 });
+  }
+  if (!response.ok) throw new Error("Dictation unavailable.");
+  const result = await response.json();
+  if (typeof result.text !== "string" || !result.text.trim()) throw new Error("No transcript was returned.");
+  return result.text as string;
+}
+
+function renderListening(mode: VoiceMode) {
+  const lines = liveWords ? wrap(liveWords) : [];
+  const pages = Math.ceil(lines.length / 5);
+  const page = Math.min(livePage ?? pages - 1, pages - 1);
+  render({
+    title: "Listening", badge: "REC",
+    ...(activeVoice?.live ? { context: "Live words may change" + (pages > 1 ? ` · ${page + 1}/${pages}` : "") } : {}),
+    body: liveWords ? lines.slice(page * 5, (page + 1) * 5).join("\n")
+      : activeVoice?.intent.purpose === "chats" ? "Say a chat name."
+        : activeVoice?.intent.purpose === "messages" ? "Say what to find in this chat." : "Speak your message.",
+    footer: (mode === "hold" ? "Release  Finish" : "Tap  Finish") +
+      (pages > 1 ? "     Swipe  Words" : "") + "     2×  Cancel",
+    icon: "mic",
+  });
+}
+
 function dismissVoice(allow = false) {
   if (allow) voiceAllowed = true;
   voiceStage = "idle";
   activeVoice = undefined;
+  liveWords = "";
   if (running) render(app.frame);
   else current = app.frame;
 }
@@ -449,7 +489,7 @@ function voiceError(err: unknown) {
   voiceStage = "notice";
   render({
     title: err instanceof VoiceLimitError ? "Recording limit" : "Dictation unavailable",
-    body: err instanceof VoiceLimitError ? err.message : "Couldn’t transcribe this recording. Try again or use Quick Replies.\nNothing was sent to Telegram.",
+    body: err instanceof VoiceLimitError ? err.message : "Couldn’t transcribe this recording.\nYour draft is unchanged.\nNothing was sent to Telegram.",
     footer: "Tap  Back     Double tap  Back",
     icon: "mic",
   });
@@ -465,30 +505,64 @@ function renderVoiceControls() {
   const glasses = activeVoice?.source === "glasses";
   el("voice-panel").hidden = !paired;
   el("voice-start").hidden = !ready || !!display || voiceStage !== "idle";
+  el("voice-start").textContent = app.mode === "draft" ? "Dictate again" : app.mode === "menu" ? "Search by voice" : "Dictate with this device";
   el("voice-allow").hidden = !consent;
   el("voice-finish").hidden = !listening || glasses;
   el("voice-cancel").hidden = !consent && !active;
+  el("live-panel").hidden = !listening || !activeVoice?.live || !liveWords;
+  if (el("live-words").textContent !== liveWords) el("live-words").textContent = liveWords;
   el("voice-hint").textContent = consent
     ? dictationDisclosure()
     : starting ? "Starting microphone…"
-    : listening ? (glasses ? "Recording from the glasses. Finish on the glasses or cancel here." : "Recording from this device. Finish to transcribe, or cancel to discard.")
+    : listening ? `${glasses ? "Recording from the glasses." : "Recording from this device."} ${activeVoice?.live ? "Live clips go to your Fieldline server now." : "Audio uploads only when you finish."}`
     : processing ? "Transcribing. Cancel to discard the result."
-    : !app.voiceEnabled ? "Dictation is off on this server. Quick replies still work."
+    : !app.voiceEnabled ? "Dictation is off on this server. You can still type a draft or use quick replies."
+    : current.compose ? "Dictate again to append to this draft, or edit the text yourself."
     : display ? (app.publicPreview ? "Hold on a message to dictate. Release to finish; double tap cancels." : "Hold on a message to dictate a reply, or in Chats to search. Release to finish; double tap cancels.")
     : ready ? (app.publicPreview ? "Draft with this device’s microphone. Sending is off in this preview." : "Search or draft with this device’s microphone. Review before sending.")
     : app.publicPreview ? "Open a chat to dictate a draft." : "Open a chat or reply to dictate, or return to Chats to search by voice.";
 }
+const draftText = el("draft-text") as HTMLTextAreaElement;
+function renderComposer() {
+  const idle = !!session.token && running && voiceStage === "idle" && current === app.frame;
+  const inChat = idle && app.mode === "thread" && !!app.chat && app.chat.kind !== "channel";
+  el("thread-compose").hidden = !inChat;
+  el("reply-draft").hidden = !inChat || !app.messages[app.messageIndex];
+  const drafting = idle && app.mode === "draft";
+  el("composer").hidden = !drafting;
+  if (!drafting) {
+    draftText.value = "";
+    return;
+  }
+  el("draft-to").textContent = "To: " + app.chat!.title;
+  const source = app.reply;
+  el("draft-reply").hidden = !source;
+  el("draft-reply").textContent = source ? `Reply to ${source.sender}: ${source.text || "[media]"}` : "";
+  if (draftText.value !== app.draft) draftText.value = app.draft;
+  el("draft-status").textContent = app.draft.length > 4096 ? "Shorten this draft to 4,096 characters to review it."
+    : app.publicPreview ? "Preview only. Nothing can be sent." : "Not sent. Review your message before sending.";
+  (el("draft-review") as HTMLButtonElement).disabled = !app.draftReady;
+}
+draftText.oninput = () => { if (!el("composer").hidden) app.editDraftText(draftText.value); };
+el("reply-draft").onclick = () => { if (!app.busy && !el("thread-compose").hidden) app.openThreadDraft(); };
+el("new-draft").onclick = () => { if (!app.busy && !el("thread-compose").hidden) app.openThreadDraft(true); };
+el("draft-back").onclick = () => safe(() => input("back"));
+el("draft-review").onclick = () => {
+  if (app.busy || el("composer").hidden) return;
+  app.reviewDraft();
+  el("title").scrollIntoView({ block: "nearest" });
+};
+app.editOnPhone = () => el("composer").scrollIntoView({ block: "nearest" });
 function dictationDisclosure() {
   return app.publicPreview
-    ? "Audio travels via Cloudflare.\nFieldline transcribes on its server.\nFieldline saves no audio or text.\nNothing goes to Telegram.\nAllow for this app session?"
-    : "Audio goes to the Fieldline server, which may use a speech service.\nNothing goes to Telegram.\nAllow for this app session?";
+    ? "Audio uploads on Finish via Cloudflare.\nFieldline transcribes on its server.\nNo audio or text is saved.\nNothing goes to Telegram.\nAllow for this app session?"
+    : app.liveDictation
+      ? "Live draft clips go to your Fieldline server as you speak.\nCancel can’t recall clips already sent.\nSearch audio uploads on Finish.\nNo audio goes to Telegram.\nAllow for this app session?"
+      : "On Finish, audio goes to the Fieldline server, which may use a speech service.\nNo audio goes to Telegram.\nAllow for this app session?";
 }
 function startCurrentVoice(mode: VoiceMode) {
   if (app.busy || !app.canDictate() || current !== app.frame) return Promise.resolve();
-  return startVoice(mode, {
-    purpose: app.mode === "menu" ? "chats" : "compose",
-    prepare: () => app.prepareDictation(),
-  });
+  return startVoice(mode, app.currentVoiceIntent());
 }
 async function startVoice(mode: VoiceMode, intent: VoiceIntent) {
   if (!session.token || !running || !app.active || !app.voiceEnabled || mic.busy || voiceStage !== "idle") return;
@@ -503,11 +577,14 @@ async function startVoice(mode: VoiceMode, intent: VoiceIntent) {
     });
     return; // Neither the initial gesture nor the consent tap starts recording.
   }
-  activeVoice = { intent, source: display ? "glasses" : "browser" };
+  const live = app.liveDictation && intent.purpose === "compose";
+  activeVoice = { intent, source: display ? "glasses" : "browser", live };
+  liveWords = "";
+  livePage = undefined;
   voiceStage = "starting";
   render({ title: "Starting microphone…", body: "Cancel to keep your draft unchanged.", footer: "Double tap  Cancel", icon: "mic" });
   try {
-    await mic.start(mode, app.dictationMaxSeconds * 1000);
+    await mic.start(mode, app.dictationMaxSeconds * 1000, live);
   } catch {
     activeVoice = undefined;
     if (!running) return;

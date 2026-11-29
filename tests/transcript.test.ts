@@ -3,6 +3,77 @@ import { test } from "node:test";
 import { demoHarness, focusRow } from "./helpers/glasses-harness.js";
 import { page } from "../src/glasses/display.js";
 import { GlassesApp, wrap } from "../src/glasses/controller.js";
+import { getTextWidth } from "@evenrealities/pretext";
+import { transcriptWindow } from "../src/glasses/transcript.js";
+
+test("the browser preview preserves authored line breaks without carrying over lens wraps", () => {
+  const opening = "Update: meet at River Cafe at 6:30 instead of the station.";
+  const {
+    rows: [row],
+  } = transcriptWindow(
+    [
+      {
+        id: 1,
+        chatId: "c",
+        sender: "Leo",
+        outgoing: false,
+        date: 0,
+        text: `${opening}\r\n\r\nBring a charger.`,
+      },
+    ],
+    0,
+  );
+  assert(row.lines.length > 3, "The lens wraps the first paragraph");
+  assert.equal(row.preview, `Leo: ${opening}\n\nBring a charger.`);
+});
+
+test("incoming and outgoing messages render as opposite-anchored, content-sized lens bubbles", async () => {
+  const h = demoHarness();
+  try {
+    await h.app.start();
+    await focusRow(h.app, "Maya");
+    await h.app.input("tap");
+    const { frame } = h.app;
+    assert.deepEqual(
+      frame.transcript?.map((row) => row.outgoing),
+      [true, false],
+    );
+    const layout = page(frame);
+    assert.equal(
+      layout.imageObject.length,
+      0,
+      "Message focus must not trigger an icon transfer",
+    );
+    const boxes = layout.textObject.filter((box) =>
+      box.containerName!.startsWith("transcript"),
+    );
+    const [sent, received] = boxes;
+    assert(sent.xPosition! > received.xPosition!);
+    assert(
+      sent.xPosition! + sent.width! > received.xPosition! + received.width!,
+    );
+    assert(sent.borderColor! > received.borderColor!);
+    for (const box of boxes) {
+      assert(box.borderWidth! > 0 && box.borderRadius! > 0);
+      const inset = 2 * (box.paddingLength! + box.borderWidth!);
+      const widest = Math.max(...box.content!.split("\n").map(getTextWidth));
+      assert(widest + inset <= box.width! && box.width! < widest + inset + 16);
+    }
+    await h.app.input("up");
+    const moved = page(h.app.frame).textObject.filter((box) =>
+      box.containerName!.startsWith("transcript"),
+    );
+    assert.deepEqual(
+      moved.map(({ textColor, ...box }) => box),
+      boxes.map(({ textColor, ...box }) => box),
+    );
+    assert(moved[0].textColor! > moved[1].textColor!);
+    await h.app.input("back");
+    assert.equal(page(h.app.frame).imageObject.length, 1);
+  } finally {
+    h.close();
+  }
+});
 
 test("one inbox tap opens a chronological transcript; only the focused row is seen and replied to", async () => {
   const h = demoHarness();
@@ -18,12 +89,14 @@ test("one inbox tap opens a chronological transcript; only the focused row is se
     const lens = page(frame).textObject;
     const cursor = lens.find((box) => box.containerName === "focus")!;
     const focused = lens.find((box) =>
-      box.content?.startsWith("Leo: Update:"),
+      box.content?.trimStart().startsWith("Leo: Update:"),
     )!;
-    const later = lens.find((box) => box.content?.startsWith("Nia:"))!;
+    const later = lens.find((box) =>
+      box.content?.trimStart().startsWith("Nia:"),
+    )!;
     assert.equal(
-      cursor.yPosition! + (cursor.content!.split("\n").length - 1) * 27,
-      focused.yPosition,
+      cursor.yPosition,
+      focused.yPosition! + focused.paddingLength! + focused.borderWidth!,
     );
     assert.equal(focused.textColor, 4);
     assert(later.textColor! < focused.textColor!);
@@ -94,6 +167,7 @@ test("a long focused message uses the full transcript window but is seen only af
   );
   await app.openChat(chat);
   assert.equal(app.frame.transcript?.[0].lines.length, 7);
+  assert.match(app.frame.transcript![0].lines.at(-1)!, /…$/);
   assert.match(app.frame.footer, /Tap  Read/);
   await app.settled();
   assert.deepEqual(reads, []);

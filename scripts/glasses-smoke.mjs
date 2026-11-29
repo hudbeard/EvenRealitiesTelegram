@@ -75,6 +75,14 @@ async function gesture(action) {
 }
 const tap = () => gesture("click");
 const back = () => gesture("double_click");
+const expectReplyIdeas = process.env.EXPECT_REPLY_IDEAS === "1";
+async function swipeToIdea(matches) {
+  for (let i = 0; i < 10; i++) {
+    const next = await gesture("down");
+    if (matches(next)) return next;
+  }
+  assert.fail("Expected quick-reply idea did not appear");
+}
 /** Wait out the 1 s review entry guard, then confirm Send/Save/React now. */
 async function confirmReviewed() {
   const open = await frame();
@@ -141,7 +149,7 @@ async function shot(name, check) {
       }
     }
     return count;
-  });
+  }, (x, y) => png.data[(y * png.info.width + x) * 4 + 3]);
   await writeFile("artifacts/glasses/" + name + ".raw.png", raw);
   await sharp(png.data, { raw: png.info })
     .flatten({ background: "#07140c" })
@@ -219,7 +227,22 @@ assert.deepEqual((await frame()).transcript.map((row) => row.lines.join("\n")), 
   "You: I will bring the glasses to the station at 6.",
   "Maya: Can you bring the prototype too?",
 ]);
-await shot("03-thread");
+await shot("03-thread", (litIn, alphaAt) => {
+  assert(litIn(150, 45, 382, 1) > 350, "Missing right-anchored outgoing bubble edge");
+  assert.equal(litIn(36, 45, 80, 27), 0, "Outgoing bubble also rendered on the left");
+  assert(litIn(46, 78, 330, 1) > 300, "Missing left-anchored incoming bubble edge");
+  assert.equal(litIn(420, 78, 126, 27), 0, "Incoming bubble also rendered on the right");
+  assert(alphaAt(300, 45) > alphaAt(300, 78), "Outgoing edge should be subtly brighter");
+  assert(litIn(12, 81, 24, 27) > 30, "Missing incoming focus indicator");
+});
+await gesture("up");
+assert.match(focusedMessage(await frame()), /^You: I will bring the glasses/);
+await shot("03b-thread-outgoing-focus", (litIn) => {
+  assert(litIn(550, 47, 24, 27) > 30, "Missing outgoing focus indicator");
+  assert.equal(litIn(12, 81, 24, 27), 0, "Old incoming focus indicator remains visible");
+});
+await gesture("down");
+assert.match(focusedMessage(await frame()), /Can you bring the prototype too/);
 const original = await history("demo:maya");
 
 await tap();
@@ -228,16 +251,14 @@ assert.equal((await frame()).title, "Send · Maya");
 assert.match((await frame()).context, /prototype too/);
 assert.match((await frame()).footer, /Tap  Send now/);
 const first = (await frame()).body;
-if (process.env.EXPECT_REPLY_IDEAS === "1") {
-  assert.match((await frame()).badge, /^AI /);
-  assert.equal(first, "Which prototype should I bring?");
-}
+assert.doesNotMatch((await frame()).badge, /^AI /);
 await shot("04-quick-reply", (litIn) => {
   assert(litIn(12, 253, 200, 35) > 100, "Missing primary Send affordance");
   assert(litIn(224, 253, 330, 35) > 80, "Missing secondary review gestures");
 });
-await gesture("down");
-const chosen = (await frame()).body;
+const chosen = (expectReplyIdeas
+  ? await swipeToIdea(({ badge, body }) => /^AI /.test(badge) && /prototype/i.test(body))
+  : await gesture("down")).body;
 assert.notEqual(chosen, first);
 await shot("05-second-idea");
 await back();
@@ -269,7 +290,7 @@ await back();
 assert.match(focusedRow(await frame()), /^● Maya · 1$|^Maya$/);
 await shortcut("Saved Messages");
 assert.equal((await frame()).title, "Saved Messages");
-assert.match((await frame()).body, new RegExp(chosen.slice(0, 12)));
+assert((await frame()).body.includes(chosen.slice(0, 12)));
 await shot("08-saved");
 
 await shortcut("Message actions");
@@ -293,26 +314,25 @@ assert.deepEqual(build.transcript.map((row) => row.lines.join(" ").replace(/ +/g
 ]);
 assert.match(focusedMessage(build), /River Cafe/);
 await shot("10-group-transcript", (litIn) => {
-  for (let i = 0; i < 4; i++) {
-    assert(litIn(36, 47 + i * 27, 528, 27) > 65, "Missing transcript line " + (i + 1));
+  for (const [i, top] of [51, 84, 111, 144].entries()) {
+    assert(litIn(44, top, 400, 21) > 65, "Missing transcript line " + (i + 1));
   }
-  assert(litIn(12, 74, 24, 27) > 30, "Missing focused update cursor");
+  assert(litIn(12, 80, 24, 27) > 30, "Missing focused update cursor");
   assert(litIn(12, 253, 140, 35) > 80, "Missing Reply label");
   assert(litIn(153, 253, 411, 35) > 140, "Missing swipe or menu labels");
 });
 await gesture("down");
 assert.match(focusedMessage(await frame()), /Nia: I have a spare charger/);
 await shot("10-group-transcript-swiped", (litIn) => {
-  assert(litIn(12, 128, 24, 27) > 30, "Cursor did not follow the focus to Nia");
-  assert.equal(litIn(12, 74, 24, 27), 0, "Old transcript cursor remains visible");
+  assert(litIn(12, 140, 24, 27) > 30, "Cursor did not follow the focus to Nia");
+  assert.equal(litIn(12, 80, 24, 27), 0, "Old transcript cursor remains visible");
 });
 await gesture("up");
 await tap();
 assert.equal((await frame()).title, "Send · Build night");
-if (process.env.EXPECT_REPLY_IDEAS === "1")
-  assert.equal((await frame()).body, "Is River Cafe the final spot?");
-await gesture("down");
-assert.match((await frame()).body, /6:30/);
+if (expectReplyIdeas)
+  await swipeToIdea(({ badge, body }) => /^AI /.test(badge) && /river cafe|6:30/i.test(body));
+assert.match((await swipeToIdea(({ badge, body }) => !/^AI /.test(badge) && /6:30/.test(body))).body, /6:30/);
 await shot("10-plan-idea");
 await back();
 await back();
@@ -350,12 +370,13 @@ await shortcut("Open inbox");
 await choose("Design team");
 assert.equal((await frame()).transcript.length, 1);
 assert.equal((await frame()).transcript[0].lines.length, 7);
+assert.match((await frame()).transcript[0].lines.at(-1), /…$/);
 assert.match((await frame()).footer, /Tap  Read/);
 await shot("14-long-transcript", (litIn) => {
   for (let i = 0; i < 7; i++) {
-    assert(litIn(36, 47 + i * 27, 528, 27) > 70, "Missing long transcript line " + (i + 1));
+    assert(litIn(100, 51 + i * 27, 430, 21) > 70, "Missing long transcript line " + (i + 1));
   }
-  assert.equal(litIn(12, 236, 552, 17), 0, "Transcript overlaps footer gap");
+  assert.equal(litIn(12, 239, 552, 14), 0, "Transcript overlaps footer gap");
   assert(litIn(12, 253, 140, 35) > 80, "Missing Read label");
 });
 await tap();
@@ -380,7 +401,7 @@ assert.ok(
 assert.deepEqual(errors, []);
 const result = "PASS: " +
     count +
-    " framebuffers; five inbox rows; chronological three-message thread, moving focus, seven-line long preview and exact Read; exact reply, cancellation, inline receipt; shortcuts, save, reaction, and Catch-up source.";
+    " framebuffers; five inbox rows; left/right bubble edges, brighter outgoing outline, chronological three-message thread, moving focus, seven-line long preview and exact Read; exact reply, cancellation, inline receipt; shortcuts, save, reaction, and Catch-up source.";
 await writeFile("artifacts/glasses/report.json", JSON.stringify({
   source: "official Even Hub simulator automation",
   synthetic: true,

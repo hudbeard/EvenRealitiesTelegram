@@ -1333,10 +1333,13 @@ try {
   el("mode").textContent = synthetic
     ? "Demo · synthetic data"
     : "Personal Telegram account";
-  el("demo-approve").hidden = !synthetic;
+  el("setup-loading").hidden = true;
+  el("demo-setup").hidden = !synthetic;
+  el("private-setup").hidden = synthetic;
   if (token) await refresh();
   render();
 } catch (e) {
+  el("setup-loading").textContent = "Could not connect to Fieldline. Reload to try again.";
   note((e as Error).message);
 }
 void (async () => {

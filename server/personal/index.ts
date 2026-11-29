@@ -1,15 +1,15 @@
 import "dotenv/config";
 import express from "express";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { Store, Problem } from "../store.js";
 import { PersonalService } from "./service.js";
 import { DemoPersonal } from "./demo.js";
 import { AccountTelegram } from "./mtproto.js";
 import { transcribe } from "./speech.js";
-import { localSpeech, previewPCMLimit } from "./local-speech.js";
-import { suggestReplies } from "./reply-suggestions.js";
+import { localSpeech, previewPCMLimit, partialPCMLimit } from "./local-speech.js";
+import { replyProviderUrl, replySuggestionCache, suggestReplies } from "./reply-suggestions.js";
 import { LoginManager, teleprotoLoginClient, writeFileAtomic } from "./login.js";
 import { ownerApp } from "./owner.js";
 import { SignedOutProvider, SwitchableProvider } from "./switchable.js";
@@ -25,6 +25,13 @@ const demo = mode !== "--live",
   replyUrl = publicDemo ? undefined : process.env.REPLY_AI_URL,
   replyModel = publicDemo ? undefined : process.env.REPLY_AI_MODEL;
 const publicDictation = publicDemo && process.env.FIELDLINE_PUBLIC_DICTATION === "true";
+const replyIdeas = (() => {
+  if (!replyUrl || !replyModel) return;
+  const config = { url: replyUrl, model: replyModel, key: process.env.REPLY_AI_KEY,
+    allowExternal: process.env.REPLY_AI_ALLOW_EXTERNAL === "true" };
+  try { replyProviderUrl(config); } catch { return; }
+  return replySuggestionCache(text => suggestReplies(text, config));
+})();
 if (!publicDemo && host !== "127.0.0.1")
   throw new Error("Private modes bind to 127.0.0.1 only. Never publicly proxy live mode.");
 const wildcardCors = demo && origin === "*";
@@ -44,6 +51,12 @@ if (publicDictation && (host !== "127.0.0.1" || allowedOrigins.size !== 1 || wil
 const whisper = publicDictation || (!publicDemo && (process.env.FIELDLINE_WHISPER_CLI || process.env.FIELDLINE_WHISPER_MODEL))
   ? await localSpeech(process.env.FIELDLINE_WHISPER_CLI, process.env.FIELDLINE_WHISPER_MODEL)
   : undefined;
+const liveDictation = !publicDemo && !!whisper;
+const partialPath = "/api/transcribe/partial";
+const normalizeRoute = (path: string) => path.toLowerCase().replace(/\/$/, "");
+const rawPCM = (limit: number) => express.raw({ type: "application/octet-stream", limit, inflate: false });
+const readPartial = rawPCM(partialPCMLimit);
+const readFinal = rawPCM(publicDictation ? previewPCMLimit : 960_000);
 const ownerPort = Number(process.env.PERSONAL_OWNER_PORT ?? 3004);
 const ownerLoopback = new URL(`http://127.0.0.1:${demo ? 3004 : ownerPort}`);
 const ownerOrigin = demo ? ownerLoopback : new URL(process.env.PERSONAL_OWNER_ORIGIN ?? ownerLoopback.origin);
@@ -150,10 +163,12 @@ app.get("/api/health", (_req, res) =>
     ok: true,
     mode: demo ? "personal-demo" : "personal",
     synthetic: demo,
+    publicPreview: publicDemo,
     voiceEnabled: !!(whisper || sttUrl),
+    liveDictation,
     publicDictation,
     dictationMaxSeconds: publicDictation ? previewPCMLimit / 32_000 : whisper || sttUrl ? 30 : 0,
-    replyIdeasEnabled: !!(replyUrl && replyModel),
+    replyIdeasEnabled: !!replyIdeas,
     telegramSignedIn: demo || provider.signedIn,
   }),
 );
@@ -177,8 +192,11 @@ app.get("/api/dialogs", async (_req, res) =>
   res.json({ chats: await provider.dialogs(), watched: service.watched() }),
 );
 app.post(
-  "/api/transcribe",
+  ["/api/transcribe", partialPath],
   (req, res, next) => {
+    const partial = normalizeRoute(req.path) === partialPath;
+    if (partial && !liveDictation)
+      return res.status(404).json({ error: "Live dictation is not available." });
     if (publicDictation && !allowedOrigins.has(req.get("origin") ?? ""))
       return res.status(403).json({ error: "Use the configured preview origin." });
     if (!/^application\/octet-stream$/i.test(req.get("content-type") ?? ""))
@@ -187,9 +205,9 @@ app.post(
       return res.status(415).json({ error: "Send uncompressed audio." });
     if (!whisper && !sttUrl)
       return res.status(503).json({ error: "Configure your speech-to-text service first." });
-    next();
+    res.locals.provisional = partial;
+    (partial ? readPartial : readFinal)(req, res, next);
   },
-  express.raw({ type: "application/octet-stream", limit: publicDictation ? previewPCMLimit : 960_000, inflate: false }),
   async (req, res) => {
     if (!Buffer.isBuffer(req.body))
       throw new Problem(400, "Send raw 16 kHz mono PCM.");
@@ -198,7 +216,10 @@ app.post(
       const cancel = () => abort.abort();
       res.once("close", cancel);
       try {
-        const text = await whisper(req.body, abort.signal, publicDictation ? res.locals.token : undefined);
+        const text = await whisper(req.body, abort.signal, {
+          previewToken: publicDictation ? res.locals.token : undefined,
+          provisional: res.locals.provisional === true,
+        });
         if (!res.destroyed) res.json({ text });
       } catch (error) {
         if (!res.destroyed) throw error;
@@ -232,8 +253,7 @@ app.get("/api/glasses/chats/:id/messages", async (req, res) =>
   ),
 );
 app.post("/api/glasses/chats/:id/reply-ideas", async (req, res) => {
-  const url = replyUrl, model = replyModel;
-  if (!url || !model) return res.json({ replies: [] });
+  if (!replyIdeas) return res.json({ replies: [] });
   const { messageId, revision } = req.body ?? {};
   if (
     !Number.isSafeInteger(messageId) ||
@@ -251,17 +271,20 @@ app.post("/api/glasses/chats/:id/reply-ideas", async (req, res) => {
     throw new Problem(409, "The message changed. Reopen it for reply ideas.");
   if (history.chat.kind === "channel" || source.outgoing || !source.text.trim())
     return res.json({ replies: [] });
-  try {
-    res.json({
-      replies: await suggestReplies(source.text, {
-        url,
-        model,
-        key: process.env.REPLY_AI_KEY,
-      }),
-    });
-  } catch {
-    res.json({ replies: [] });
-  }
+  const token: string = res.locals.token;
+  const ensureAuthorized = () => {
+    if (!store.authorize(token)) throw new Problem(401, "Pair the display first.");
+  };
+  ensureAuthorized();
+  if (res.destroyed) return;
+  // Revalidate against Telegram before consulting the cache; do not store raw tokens.
+  const key = createHash("sha256").update(JSON.stringify([
+    token, history.chat.id, source.id, source.revision,
+  ])).digest("hex");
+  const replies = await replyIdeas(key, source.text);
+  if (res.destroyed) return;
+  ensureAuthorized();
+  res.json({ replies });
 });
 app.post("/api/glasses/chats/:id/read", async (req, res) => {
   const id = req.body.messageId;
@@ -344,7 +367,7 @@ app.use(
     _next: express.NextFunction,
   ) => {
     if (res.destroyed) return;
-    if (req.path === "/api/transcribe" && !(e instanceof Problem)) {
+    if (["/api/transcribe", partialPath].includes(normalizeRoute(req.path)) && !(e instanceof Problem)) {
       if ((e as { status?: number })?.status === 413)
         return res.status(413).json({ error: "Recording is too long." });
       return res.status(503).json({ error: "Dictation unavailable. No message was sent." });

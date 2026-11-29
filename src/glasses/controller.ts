@@ -13,13 +13,14 @@ export type Frame = {
   icon: string;
   badge?: string;
   context?: string;
+  compose?: boolean;
   transcript?: TranscriptRow[];
   split?: { rows: string[]; index: number; heading: string; detail: string; summary?: string };
   native?: string[];
   shortcuts?: { id: number; label: string }[];
 };
 export type Input = "up" | "down" | "tap" | "back";
-export type VoiceIntent = { purpose: GlassesApp["inputPurpose"]; prepare: () => void };
+export type VoiceIntent = { purpose: GlassesApp["inputPurpose"]; prepare: () => void | false };
 export type Request = (path: string, body?: unknown) => Promise<any>;
 type Row = {
   label: string;
@@ -129,6 +130,8 @@ const shortcut = {
   catchup: { id: 9, label: "Open catch-up" },
   settings: { id: 10, label: "Settings" },
   redictate: { id: 11, label: "Dictate again" },
+  editDraft: { id: 12, label: "Edit on phone" },
+  newDraft: { id: 13, label: "Open new-message draft" },
 };
 export class GlassesApp {
   frame: Frame = {
@@ -142,6 +145,7 @@ export class GlassesApp {
   synthetic = false;
   publicPreview = false;
   voiceEnabled = false;
+  liveDictation = false;
   get voiceSearchEnabled() { return this.voiceEnabled && !this.publicPreview; }
   dictationMaxSeconds = 30;
   replyIdeasEnabled = false;
@@ -169,12 +173,13 @@ export class GlassesApp {
         index: number;
       }
     | undefined;
-  private ideas = new Map<string, Promise<string[]>>();
   readContext?: string;
   readBadge?: string;
   readAction = "Continue";
   threadBack: Back = () => this.chatList();
   drafts = new Map<string, string>();
+  private editableDrafts = new Set<string>();
+  editOnPhone: () => void = () => {};
   private searchOrigin?: number;
   private chatSearchOrigin?: string;
   private readThrough = new Map<string, number>();
@@ -273,6 +278,7 @@ export class GlassesApp {
     this.synthetic = h.synthetic;
     this.publicPreview = h.synthetic === true && (h.publicDictation === true || h.publicPreview === true);
     this.voiceEnabled = h.voiceEnabled === true;
+    this.liveDictation = this.voiceEnabled && !this.publicPreview && h.liveDictation === true;
     const seconds = h.dictationMaxSeconds;
     this.dictationMaxSeconds = Number.isInteger(seconds) && seconds > 0 && seconds <= 30
       ? seconds : this.publicPreview ? 10 : 30;
@@ -600,10 +606,11 @@ export class GlassesApp {
       ...(message && fullyVisible ? [shortcut.messageActions] : []),
       ...(this.voiceEnabled
         ? [
-            ...(this.chat?.kind !== "channel" ? [shortcut.newMessage] : []),
+            ...(this.chat?.kind !== "channel" && !this.drafts.has(this.draftKey(undefined)) ? [shortcut.newMessage] : []),
             ...(this.voiceSearchEnabled ? [shortcut.findMessage] : []),
           ]
         : []),
+      ...(this.chat?.kind !== "channel" && this.drafts.has(this.draftKey(undefined)) ? [shortcut.newDraft] : []),
       shortcut.nextUnread,
       shortcut.inbox,
     ];
@@ -613,7 +620,7 @@ export class GlassesApp {
     if (this.mode === "menu") return this.voiceSearchEnabled && this.menu?.icon === "chats";
     if (this.mode === "thread")
       return this.chat?.kind !== "channel" && !!this.chat;
-    if (this.mode === "quick") return true;
+    if (this.mode === "quick" || this.mode === "draft") return true;
     return (
       this.mode === "read" &&
       this.readIcon === "send" &&
@@ -621,19 +628,26 @@ export class GlassesApp {
     );
   }
   prepareDictation() {
-    if (this.mode === "menu") {
-      this.setChatSearchOrigin();
-      this.inputPurpose = "chats";
-    } else if (this.mode === "thread") {
-      const source = this.messages[this.messageIndex];
-      this.setComposeTarget(source);
-      if (source && transcriptLines(source).length <= transcriptLineCount)
-        void this.queueAck(source);
-    } else if (this.mode === "quick") {
-      this.setComposeTarget(this.quick!.source);
-    } else {
-      this.inputPurpose = "compose";
-    }
+    this.currentVoiceIntent().prepare();
+  }
+  currentVoiceIntent(): VoiceIntent {
+    if (this.mode === "menu") return {
+      purpose: "chats",
+      prepare: () => { this.setChatSearchOrigin(); this.inputPurpose = "chats"; },
+    };
+    const source = this.mode === "thread" ? this.messages[this.messageIndex]
+      : this.mode === "quick" ? this.quick!.source : this.reply;
+    return this.composeIntent(source);
+  }
+  private composeIntent(source?: Source): VoiceIntent {
+    const chatId = this.chat?.id;
+    return {
+      purpose: "compose",
+      prepare: () => {
+        if (!chatId || this.chat?.id !== chatId) return false;
+        this.setComposeTarget(source);
+      },
+    };
   }
   private setChatSearchOrigin() {
     if (this.menu?.title === "Chats")
@@ -654,7 +668,8 @@ export class GlassesApp {
   async dictateNew() {
     if (!this.chat || this.chat.kind === "channel" || !this.voiceEnabled)
       return;
-    await this.record({ purpose: "compose", prepare: () => this.setComposeTarget() });
+    if (this.drafts.has(this.draftKey(undefined)) && this.mode === "thread") this.openThreadDraft(true);
+    else await this.record(this.composeIntent());
   }
   async selectShortcut(id: number) {
     if (
@@ -708,10 +723,13 @@ export class GlassesApp {
           this.connection();
           break;
         case 11:
-          await this.record({
-            purpose: "compose",
-            prepare: () => { this.inputPurpose = "compose"; },
-          });
+          await this.record(this.currentVoiceIntent());
+          break;
+        case 12:
+          this.editOnPhone();
+          break;
+        case 13:
+          this.openThreadDraft(true);
           break;
       }
     } finally {
@@ -728,9 +746,10 @@ export class GlassesApp {
       context?: string;
       badge?: string;
       action?: string;
+      draft?: boolean;
     } = {},
   ) {
-    this.mode = "read";
+    this.mode = options.draft ? "draft" : "read";
     this.actionGuardUntil = 0;
     this.menu = undefined;
     this.readContext = options.context;
@@ -761,14 +780,19 @@ export class GlassesApp {
       context: this.readContext,
       body: lines.slice(this.page * size, (this.page + 1) * size).join("\n"),
       icon: this.readIcon,
-      shortcuts:
-        this.voiceEnabled &&
+      ...(this.mode === "draft" ? { compose: true } : {}),
+      shortcuts: this.mode === "draft"
+        ? [shortcut.editDraft, ...(this.voiceEnabled ? [shortcut.redictate] : [])]
+        : this.voiceEnabled &&
         this.readIcon === "send" &&
         (this.pending?.kind === "send" || this.pending?.kind === "reply")
           ? [shortcut.redictate]
           : [],
-      footer:
-        this.page < total - 1
+      footer: this.mode === "draft"
+        ? (this.page < total - 1 ? "Tap  Next page"
+          : this.draftReady ? "Tap  Review" : "Edit on phone") +
+          (this.voiceEnabled ? "     Hold  Dictate" : "") + "     2×  Back"
+        : this.page < total - 1
           ? "Tap  Next page     Double tap  Back"
           : "Tap  " +
             this.readAction +
@@ -967,54 +991,62 @@ export class GlassesApp {
       },
     );
   }
-  draftKey() {
-    return JSON.stringify([this.chat?.id, this.reply?.id ?? 0]);
+  private draftKey(source: Source | undefined) {
+    return JSON.stringify([this.chat?.id, source?.id ?? 0]);
   }
   setDraft(text: string) {
     this.draft = text;
-    if (text) this.drafts.set(this.draftKey(), text);
-    else this.drafts.delete(this.draftKey());
+    const key = this.draftKey(this.reply);
+    if (text) this.drafts.set(key, text);
+    else {
+      this.drafts.delete(key);
+      this.editableDrafts.delete(key);
+    }
+  }
+  clearDrafts() {
+    this.setDraft("");
+    this.drafts.clear();
+    this.editableDrafts.clear();
   }
   setComposeTarget(source?: Source) {
     this.reply = source;
-    this.draft = this.drafts.get(this.draftKey()) ?? "";
+    this.draft = this.drafts.get(this.draftKey(source)) ?? "";
     this.inputPurpose = "compose";
   }
-  private replyIdeas(source: Source) {
-    const key = JSON.stringify([source.chatId, source.id, source.revision]);
-    let request = this.ideas.get(key);
-    if (!request) {
-      request = this.api(
-        "/glasses/chats/" + encodeURIComponent(source.chatId) + "/reply-ideas",
-        {
-          messageId: source.id,
-          revision: source.revision,
-        },
-      )
-        .then((result) =>
-          Array.isArray(result.replies)
-            ? result.replies.filter(
-                (item: unknown): item is string =>
-                  typeof item === "string" && !!item.trim(),
-              )
-            : [],
-        )
-        .catch(() => []);
-      this.ideas.set(key, request);
-      if (this.ideas.size > 24)
-        this.ideas.delete(this.ideas.keys().next().value!);
-      void request.then((replies) => {
-        if (!replies.length && this.ideas.get(key) === request)
-          this.ideas.delete(key);
-      });
-    }
-    return request;
+  get draftReady() { return this.draft.trim().length > 0 && this.draft.length <= 4096; }
+  openThreadDraft(newMessage = false) {
+    if (this.mode !== "thread" || !this.chat || this.chat.kind === "channel") return;
+    this.setComposeTarget(newMessage ? undefined : this.messages[this.messageIndex]);
+    this.showDraft();
   }
-  async quickReply(source: Source) {
+  private showDraft() {
+    this.pending = undefined;
+    this.pendingRevision = "";
+    this.operationId = "";
+    const source = this.reply;
+    this.read("Draft · " + this.chat!.title, this.draft || "Type on your phone or dictate a message.", "compose",
+      () => this.reviewDraft(), () => this.thread(), {
+        draft: true,
+        context: source ? fitLine("Re " + source.sender + ": " + messageText(source), 540) : "New message",
+        badge: "DRAFT",
+      });
+  }
+  editDraftText(text: string) {
+    if (this.mode !== "draft") return;
+    this.setDraft(text);
+    if (text) this.editableDrafts.add(this.draftKey(this.reply));
+    this.showDraft();
+  }
+  reviewDraft() {
+    if (this.mode !== "draft" || !this.draftReady) return;
+    this.review(this.replyAction(this.draft), this.reply?.revision ?? "", () => this.showDraft());
+  }
+  quickReply(source: Source) {
     this.setComposeTarget(source);
+    if (this.editableDrafts.has(this.draftKey(source))) return this.showDraft();
     const existing = this.draft ? [{ text: this.draft }] : [];
     const fallback = replyChoices(source).map(([, text]) => ({ text }));
-    const quick = {
+    const quick: NonNullable<GlassesApp["quick"]> = {
       source,
       choices: [
         ...existing,
@@ -1023,35 +1055,24 @@ export class GlassesApp {
       index: 0,
     };
     this.quick = quick;
-    const request =
-      this.replyIdeasEnabled && !source.outgoing && source.text.trim()
-        ? this.replyIdeas(source)
-        : undefined;
-    let initial: string[] = [];
-    if (request && !existing.length) {
-      // Stay on the source briefly. An API timeout must not delay the built-in replies.
-      initial = await Promise.race([
-        request,
-        new Promise<string[]>((resolve) => setTimeout(() => resolve([]), 750)),
-      ]);
-      if (initial.length)
-        quick.choices = [
-          ...initial.map((text) => ({ text, ai: true })),
-          ...fallback.filter((choice) => !initial.includes(choice.text)),
-        ];
-    }
     this.drawQuickReply(true);
-    if (request && !initial.length)
-      void request.then((replies) => {
-        if (this.quick !== quick || !replies.length) return;
-        const oldText = quick.choices.map((choice) => choice.text);
-        quick.choices.push(
-          ...replies
-            .filter((text) => !oldText.includes(text))
-            .map((text) => ({ text, ai: true })),
-        );
-        // Keep the visible choice and confirmation stable; the next swipe reveals new ideas.
-      });
+    if (!this.replyIdeasEnabled || this.publicPreview || source.outgoing || !source.text.trim()) return;
+    void this.api("/glasses/chats/" + encodeURIComponent(source.chatId) + "/reply-ideas", {
+      messageId: source.id,
+      revision: source.revision,
+    }).then((result) => {
+      if (this.mode !== "quick" || this.quick !== quick || !Array.isArray(result?.replies)) return;
+      const seen = new Set(quick.choices.map(choice => choice.text));
+      const ideas: typeof quick.choices = [];
+      for (const text of result.replies.slice(0, 3)) {
+        if (typeof text !== "string" || !text.trim() || seen.has(text)) continue;
+        seen.add(text);
+        ideas.push({ text, ai: true });
+      }
+      // Make AI a swipe away without redrawing, replacing the current choice,
+      // or staging a new send behind the wearer's back.
+      quick.choices.splice(quick.index + 1, 0, ...ideas);
+    }).catch(() => { /* Built-in ideas are already available. */ });
   }
   /**
    * Review screen with ideas (S3): one screen, one deliberate confirm.
@@ -1066,7 +1087,7 @@ export class GlassesApp {
     this.mode = "quick";
     this.menu = undefined;
     this.reply = quick.source;
-    this.stageAction(this.replyAction(choice.text), quick.source.revision);
+    this.stageAction(this.quickReplyAction(quick.source, choice.text), quick.source.revision);
     if (arm) this.actionGuardUntil = this.now() + 1000;
     this.emit({
       title: (this.publicPreview ? "Draft · " : "Send · ") + this.chat!.title,
@@ -1108,12 +1129,15 @@ export class GlassesApp {
       text,
     };
   }
+  private quickReplyAction(source: Source, text: string): PersonalAction {
+    return { kind: "reply", chatId: source.chatId, messageId: source.id, text };
+  }
   async confirmQuickReply() {
     const quick = this.quick!;
     const text = quick.choices[quick.index].text;
     this.setComposeTarget(quick.source);
     this.setDraft(text);
-    const action = this.replyAction(text);
+    const action = this.quickReplyAction(quick.source, text);
     if (wrap(text).length > 5) {
       // Too long to show whole here: page through it first, with its own guard.
       this.review(action, quick.source.revision, () => this.drawQuickReply());
@@ -1121,6 +1145,7 @@ export class GlassesApp {
     }
     if (
       this.pending?.text !== text ||
+      this.pending.chatId !== action.chatId ||
       this.pending.messageId !== action.messageId ||
       this.pending.kind !== action.kind
     )
@@ -1136,12 +1161,10 @@ export class GlassesApp {
       await this.openChat(this.chat!, text.trim().slice(0, 120));
       return;
     }
-    this.setDraft(text);
-    const back =
-      this.mode === "quick" && this.quick?.source.id === this.reply?.id
-        ? () => this.quickReply(this.reply!)
-        : () => this.thread();
-    this.review(this.replyAction(text), this.reply?.revision ?? "", back);
+    if (!text.trim()) return;
+    this.setDraft(this.draft ? this.draft + "\n" + text : text);
+    this.editableDrafts.add(this.draftKey(this.reply));
+    this.showDraft();
   }
   review(
     action: PersonalAction,
@@ -1152,7 +1175,7 @@ export class GlassesApp {
     const destination =
       action.kind === "save" ? "Saved Messages" : this.chat!.title;
     const actionLabel = this.publicPreview
-      ? (action.kind === "send" || action.kind === "reply" ? "Draft" : "Preview")
+      ? (action.kind === "send" || action.kind === "reply" ? "Review" : "Preview")
       : action.kind === "react" ? "React" : action.kind === "save" ? "Save" : "Send";
     const source = this.reply?.id === action.messageId ? this.reply : undefined;
     const quote = source?.text.replace(/\s+/g, " ");
@@ -1477,7 +1500,7 @@ export class GlassesApp {
           );
           await this.thread();
         }
-      } else if (this.mode === "read") {
+      } else if (this.mode === "read" || this.mode === "draft") {
         const max = Math.max(
           0,
           Math.ceil(wrap(this.reading).length / this.readPageSize()) - 1,

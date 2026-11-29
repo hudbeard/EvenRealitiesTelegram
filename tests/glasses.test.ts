@@ -133,7 +133,7 @@ test("long text wraps without dropping letters and review paginates before confi
   assert.equal(writes, 1);
 });
 
-test("dictation goes from a message to send review, and Back keeps the draft on that source", async () => {
+test("dictation creates a draft bound to the message and review Back preserves it", async () => {
   const chat = {
     id: "p",
     title: "Plans",
@@ -163,10 +163,15 @@ test("dictation goes from a message to send review, and Back keeps the draft on 
   assert.equal(app.canDictate(), true);
   app.prepareDictation();
   await app.voiceText("I’ll be there at six.");
-  assert.equal(app.frame.title, "Send · Plans");
+  assert.equal(app.frame.title, "Draft · Plans");
   assert.equal(app.frame.body, "I’ll be there at six.");
+  assert.equal(!!app.pending, false);
+  await app.input("tap");
+  assert.equal(app.frame.title, "Send · Plans");
   assert.equal(app.pending?.messageId, 1);
   assert.equal(writes, 0);
+  await app.input("back");
+  assert.equal(app.frame.title, "Draft · Plans");
   await app.input("back");
   assert.equal(app.frame.title, "Plans");
   await app.input("tap");
@@ -225,7 +230,7 @@ test("older pages join the current conversation without losing the newer message
   assert.match(app.frame.body, /Message 30/);
 });
 
-test("a late model response adds choices without changing the visible send target", async () => {
+test("reply opens without waiting for inference, then stages only the idea explicitly swiped to", async () => {
   const chat = {
     id: "p",
     title: "Plans",
@@ -246,19 +251,42 @@ test("a late model response adds choices without changing the visible send targe
   const model = new Promise<{ replies: string[] }>((resolve) => {
     finish = resolve;
   });
+  const writes: unknown[] = [];
   const app = new GlassesApp(
-    async (path) =>
-      path.endsWith("reply-ideas") ? model : { chat, messages: [source] },
+    async (path, body) => {
+      if (path.endsWith("reply-ideas")) return model;
+      if (path === "/glasses/action") writes.push(body);
+      return { chat, messages: [source], status: "sent" };
+    },
     () => {},
   );
   app.replyIdeasEnabled = true;
+  let now = 0;
+  app.now = () => now;
   await app.openChat(chat);
-  await app.input("tap");
+  const opening = app.input("tap");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(app.frame.title, /^Send · /);
+  await opening;
   const displayed = app.frame.body;
+  const staged = app.operationId;
+  assert.doesNotMatch(app.frame.badge ?? "", /^AI /);
   finish({ replies: ["Does six still work?"] });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(app.frame.body, displayed);
-  await app.input("up");
+  assert.equal(app.operationId, staged);
+  assert.equal(app.pending?.text, displayed);
+  assert.deepEqual(writes, []);
+  await app.input("down");
   assert.equal(app.frame.body, "Does six still work?");
   assert.match(app.frame.badge ?? "", /^AI /);
+  await app.input("tap");
+  assert.deepEqual(writes, []);
+  now = 1000;
+  await app.input("tap");
+  assert.deepEqual(writes, [{
+    operationId: app.operationId,
+    action: { kind: "reply", chatId: "p", messageId: 1, text: "Does six still work?" },
+    revision: "r", confirmed: true,
+  }]);
 });

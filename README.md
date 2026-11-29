@@ -14,7 +14,7 @@ Not affiliated with Telegram or Even Realities.
 
 - **Inbox.** Launch directly into chats, with unread conversations first. Rows read like `● Build night · 2`; the preview shows the chat type, unread count and time of the last message (`Group · 2 unread · 3m`, plus `Muted` when the chat's own Telegram notification setting is muted). Swipe to preview and tap to open. Hold in Chats to find a conversation by voice.
 - **Threads:** a message is marked read once it is fully on screen (long messages when you finish reading them; search results are not marked). Swiping past the last message opens the next unread chat, or a “You’re caught up” screen. Swipe messages, paginate full text, inspect the original replied-to message, search history and load older messages. Media is identified; view rich media in Telegram.
-- **Replies.** Tap an open message to open the review screen with a suggested reply (built-in rules, or an optional model) and swipe for alternatives. Tap **Send now** to send the exact text shown: two taps from the message. A tap within 1 second of opening review is ignored, Double tap goes back without sending, and the server still requires an explicit confirmation. Long replies get a paginated review first. Hold to dictate and release to review. Double tap keeps the draft attached to the source.
+- **Replies.** Tap an open message for an immediate built-in reply or your saved draft. If a model is configured, swipe down to see its **AI** ideas once they arrive; they never replace the selection. Tap **Send now** to send the exact text shown. A tap within 1 second of opening review is ignored, Double tap goes back without sending, and the server still requires an explicit confirmation. Long replies get a paginated review first. Hold to dictate. Double tap keeps the draft attached to the source.
 - **Actions:** reply as yourself, write a new message, react with thumbs up/heart/check, or forward to Saved Messages. Cancellation preserves a draft. Missing receipts stay uncertain; writes are not automatically retried.
 - **Catch-up:** source-linked changes, unanswered questions, replies and your stated commitments, labelled like `Build night · change`. Each card is one page (why plus the quote); Tap opens the source message. Manage its ten-chat selection entirely on G2.
 - **Saved Messages:** a real Telegram self-chat, readable and writable from the glasses.
@@ -56,13 +56,30 @@ Real Telegram sign-in and physical G2 pairing remain unverified; tests use fake 
 
 ## Dictation and reply ideas
 
-Dictation is opt-in per app session. On G2, hold on a message and release to finish. In the HTTPS browser mirror or on localhost, choose **Dictate with this device**, then **Finish recording**. The first attempt shows the audio disclosure; allowing dictation does not turn on the microphone until you start again. Cancel before finishing to discard the clip without uploading it. Cancel after finishing to discard the result locally. Private sending still needs a separate confirmation; the public voice preview only makes drafts. Quick replies work without a microphone.
+Dictation is opt-in per app session. On G2, hold on a message and release to finish. In the browser mirror over HTTPS or on localhost, choose **Dictate with this device**, then **Finish recording**. The first attempt explains where audio goes; allowing dictation does not start the microphone. When you finish, Fieldline puts the transcript in the editable **Draft** for that chat and message. Dictating again appends to the draft; edit or replace the text in its textarea. **Review** is separate, and sending still needs a guarded confirmation. The public preview cannot send. Typing and quick replies work without a microphone.
 
-For local or private use, [set up offline whisper.cpp](deploy/preview/DICTATION.md) or set `STT_API_URL` to a Whisper-compatible transcription URL. The optional `STT_API_KEY` and `STT_MODEL` live on the server. See [dictation verification](docs/dictation-verification.md) for the simulator and browser checks.
+Private [offline whisper.cpp](deploy/preview/DICTATION.md) shows provisional words while you speak. It sends short PCM clips to your Fieldline server; cancelling discards the new dictation but cannot recall clips already sent. Voice search, the public preview, and optional `STT_API_URL` transcription still upload only on Finish. The optional `STT_API_KEY` and `STT_MODEL` live on the server. See [dictation verification](docs/dictation-verification.md) for the simulator and browser checks.
 
 [Dictation test commands and evidence](docs/dictation-verification.md)
 
-For model-backed suggestions, set `REPLY_AI_URL` to an OpenAI-compatible Chat Completions endpoint that supports JSON Schema output and `max_tokens`. Set `REPLY_AI_MODEL` and, if required, `REPLY_AI_KEY`. The server shares an excerpt of the selected message with this provider when you open reply ideas. You can use a local provider such as [Ollama](https://docs.ollama.com/api/openai-compatibility). The model adds short follow-up questions. Built-in acknowledgements remain available, including when the model is slow or unavailable.
+Private reply ideas are off until you set `REPLY_AI_URL` (the full OpenAI-compatible `/v1/chat/completions` endpoint with JSON Schema output) and `REPLY_AI_MODEL`. Prefer a loopback provider; use `REPLY_AI_KEY` only for a provider-specific API credential if required. Only the selected incoming message excerpt (up to 1,200 characters) goes to the provider when you open Reply. The public preview never uses the model. Non-loopback HTTPS providers are blocked unless the account owner explicitly consents to sharing this excerpt and sets `REPLY_AI_ALLOW_EXTERNAL=true`. Built-in answers remain available if the provider is slow, missing, or returns no usable ideas.
+
+For a synthetic end-to-end check, use [llama.cpp b12845](https://github.com/ggml-org/llama.cpp/releases/tag/b12845) and [Qwen2.5-1.5B-Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf). Keep both outside the repository. Start the loopback server (do not log prompts or expose its port):
+
+```bash
+llama-server --model /path/to/qwen2.5-1.5b-instruct-q4_k_m.gguf \
+  --alias fieldline-local --host 127.0.0.1 --port 19701 --ctx-size 2048 \
+  --parallel 1 --no-cache-prompt --log-disable
+```
+
+Then from the Fieldline repository:
+
+```bash
+FIELDLINE_TEST_REPLY_AI_URL=http://127.0.0.1:19701/v1/chat/completions \
+  ./node_modules/.bin/tsx --test --test-name-pattern='local GGUF' tests/auth-boundaries.test.ts
+```
+
+For manual testing, give `npm run personal:demo` that same endpoint as `REPLY_AI_URL` and set `REPLY_AI_MODEL=fieldline-local`. Use the private server with those settings only when you want it to generate suggestions for the linked Telegram account.
 
 ## Server and package
 

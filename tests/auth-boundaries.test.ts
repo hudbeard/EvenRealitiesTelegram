@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { createServer as httpServer } from "node:http";
 import { resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -57,6 +58,7 @@ test("startup never implicitly selects live mode or binds a live wildcard listen
 test("public demo has no Telegram browser login, owner listener, or external integrations", async (t) => {
   const app = await start(t, ["--public-demo"], {
     STT_API_URL: "https://example.invalid", REPLY_AI_URL: "https://example.invalid", REPLY_AI_MODEL: "unused",
+    REPLY_AI_ALLOW_EXTERNAL: "true",
     FIELDLINE_WHISPER_CLI: "/nonexistent/whisper-cli", FIELDLINE_WHISPER_MODEL: "/nonexistent/tiny.en.bin",
   });
   await app.ready();
@@ -70,14 +72,104 @@ test("public demo has no Telegram browser login, owner listener, or external int
   await assert.rejects(fetch(app.owner + "/login"));
 });
 
+test("reply ideas coalesce per authorized display and current source revision", async (t) => {
+  const prompts: unknown[] = [];
+  const provider = httpServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    prompts.push(JSON.parse(JSON.parse(Buffer.concat(chunks).toString()).messages[1].content));
+    await new Promise(done => setTimeout(done, 60));
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ replies: ["Which prototype should I bring?"] }) } }] }));
+  }).listen(0, "127.0.0.1");
+  await once(provider, "listening");
+  t.after(() => { provider.closeAllConnections(); provider.close(); });
+  const address = provider.address();
+  assert(address && typeof address !== "string");
+  const app = await start(t, ["--demo"], {
+    REPLY_AI_URL: `http://127.0.0.1:${address.port}/v1/chat/completions`, REPLY_AI_MODEL: "fixture",
+  });
+  await app.ready();
+  const first = await pairDemo(app), second = await pairDemo(app);
+  const chat = app.base + "/api/glasses/chats/demo:maya";
+  const { messages } = await (await fetch(chat + "/messages", { headers: first })).json();
+  const source = messages.find((m: { id: number }) => m.id === 11);
+  const route = chat + "/reply-ideas";
+  const ideas = (headers: Record<string, string> = first, revision = source.revision, messageId = source.id) =>
+    fetch(route, post({ messageId, revision, text: "discard client text" }, headers));
+  assert.equal((await ideas({})).status, 401);
+  assert.equal((await ideas(first, "obsolete")).status, 409);
+  assert.deepEqual(await (await ideas(first, messages[0].revision, messages[0].id)).json(), { replies: [] });
+  assert.equal(prompts.length, 0);
+  const expected = { replies: ["Which prototype should I bring?"] };
+  for (const response of await Promise.all([ideas(), ideas()])) {
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await response.json(), expected);
+  }
+  assert.deepEqual(await (await ideas()).json(), expected);
+  assert.deepEqual(prompts, [{ telegramMessage: source.text }]);
+  assert.deepEqual(await (await ideas(second)).json(), expected);
+  assert.equal(prompts.length, 2);
+  await fetch(app.base + "/api/logout", post({}, first));
+  assert.equal((await ideas(first)).status, 401);
+  assert.doesNotMatch(app.output(), /prototype|discard client text/);
+});
+
+async function pairDemo(app: Awaited<ReturnType<typeof start>>) {
+  const { id, code } = await (await fetch(app.base + "/api/pair", post())).json();
+  await fetch(app.base + "/api/pair/approve", post({ code }));
+  const { token } = await (await fetch(app.base + "/api/pair/status", post({ id }))).json();
+  assert.match(token, /^[a-f0-9]{64}$/);
+  return { Authorization: "Bearer " + token };
+}
+
+const realReplyProvider = process.env.FIELDLINE_TEST_REPLY_AI_URL;
+test("local GGUF generates grounded reply ideas through the paired synthetic API", {
+  skip: realReplyProvider ? false : "provide FIELDLINE_TEST_REPLY_AI_URL for the local llama.cpp smoke",
+}, async (t) => {
+  const url = new URL(realReplyProvider!);
+  assert(["127.0.0.1", "[::1]"].includes(url.hostname), "The smoke is loopback-only.");
+  const app = await start(t, ["--demo"], {
+    REPLY_AI_URL: url.href, REPLY_AI_MODEL: process.env.FIELDLINE_TEST_REPLY_AI_MODEL ?? "fieldline-local",
+  });
+  await app.ready();
+  const headers = await pairDemo(app);
+  for (const [id, messageId, topic] of [["demo:maya", 11, /prototype/i], ["demo:crew", 21, /river cafe|6:30/i]] as const) {
+    const chat = app.base + "/api/glasses/chats/" + id;
+    const history = async () => (await fetch(chat + "/messages", { headers })).json();
+    const before = await history();
+    const source = before.messages.find((item: { id: number }) => item.id === messageId);
+    assert(source);
+    async function ideas() {
+      const since = performance.now();
+      const r = await fetch(chat + "/reply-ideas", post({ messageId, revision: source.revision }, headers));
+      assert.equal(r.status, 200);
+      const { replies } = await r.json();
+      return { replies, elapsed: Math.round(performance.now() - since) };
+    }
+    const generated = await ideas();
+    assert(generated.replies.length > 0, "The live provider returned no valid ideas.");
+    assert(generated.replies.some((reply: string) => topic.test(reply)), JSON.stringify(generated.replies));
+    for (const reply of generated.replies) {
+      assert.notEqual(reply, source.text);
+      assert.match(reply, /\?$/);
+    }
+    const cached = await ideas();
+    assert.deepEqual(cached.replies, generated.replies);
+    assert.deepEqual(await history(), before, "Generating drafts must not send or acknowledge messages.");
+    assert.equal(app.output().includes(source.text), false);
+    t.diagnostic(`${id}#${messageId}: generation ${generated.elapsed} ms; cached ${cached.elapsed} ms; ${JSON.stringify(generated.replies)}`);
+  }
+});
+
 const voiceOrigin = "https://fieldline.example";
-async function startVoice(t: TestContext, program: string) {
+async function startVoice(t: TestContext, program: string, mode = "--public-demo") {
   const dir = await mkdtemp(resolve(process.env.TMPDIR ?? ".", "fieldline-voice-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const cli = resolve(dir, "whisper-cli"), model = resolve(dir, "tiny.en.bin");
   await writeFile(cli, `#!${process.execPath}\n${program}`, { mode: 0o700 });
   await writeFile(model, "test model");
-  const app = await start(t, ["--public-demo"], {
+  const app = await start(t, [mode], {
     PERSONAL_ORIGIN: voiceOrigin, FIELDLINE_WHISPER_CLI: cli, FIELDLINE_WHISPER_MODEL: model,
     FIELDLINE_PUBLIC_DICTATION: "true", STT_API_URL: "https://example.invalid",
   });
@@ -96,6 +188,32 @@ async function pairVoice(app: Awaited<ReturnType<typeof start>>) {
   return { ...app, headers, request };
 }
 
+test("provisional decoding is private local-only, bounded, and yields to final decoding", async (t) => {
+  const app = await startVoice(t, `const chunks = [];
+    process.stdin.on('data', b => chunks.push(b));
+    process.stdin.on('end', () => {
+      const wav = Buffer.concat(chunks);
+      if (wav[44] === 7) setTimeout(() => process.stdout.write('late partial'), 5000);
+      else process.stdout.write('final words');
+    });`, "--demo");
+  const health = await (await fetch(app.base + "/api/health")).json();
+  assert.equal(health.liveDictation, true);
+  const route = app.base + "/api/transcribe/partial";
+  const partial = (body: Buffer<ArrayBuffer>, headers = app.headers) => fetch(route, { method: "POST", headers, body });
+  assert.equal((await partial(Buffer.alloc(96000, 7), { ...app.headers, Authorization: "" })).status, 401);
+  assert.equal((await partial(Buffer.alloc(320002, 7))).status, 413);
+  const slow = partial(Buffer.alloc(96000, 7));
+  await new Promise(done => setTimeout(done, 100));
+  assert.equal((await partial(Buffer.alloc(96000, 7))).status, 429);
+  assert.deepEqual(await (await app.request()).json(), { text: "final words" });
+  assert.equal((await slow).status, 503);
+  const cloud = await pairVoice(await start(t, ["--demo"], { PERSONAL_ORIGIN: voiceOrigin, STT_API_URL: "https://example.invalid" }));
+  assert.equal((await (await fetch(cloud.base + "/api/health")).json()).liveDictation, false);
+  assert.equal((await fetch(cloud.base + "/api/transcribe/partial", {
+    method: "POST", headers: cloud.headers, body: Buffer.alloc(96000, 7),
+  })).status, 404);
+});
+
 test("opt-in public dictation pipes authenticated PCM to the local CPU in memory", async (t) => {
   const app = await startVoice(t, `const chunks = [];
     process.stdin.on('data', b => chunks.push(b));
@@ -109,6 +227,10 @@ test("opt-in public dictation pipes authenticated PCM to the local CPU in memory
   const health = await (await fetch(app.base + "/api/health")).json();
   assert.equal(health.voiceEnabled, true);
   assert.equal(health.publicDictation, true);
+  assert.equal(health.liveDictation, false);
+  assert.equal((await fetch(app.base + "/api/transcribe/partial", {
+    method: "POST", headers: app.headers, body: Buffer.alloc(96000, 9),
+  })).status, 404);
   assert.equal(health.dictationMaxSeconds, 10);
   assert.equal((await app.request({ Authorization: "Bearer " + "0".repeat(64) })).status, 401);
   const result = await app.request();
@@ -180,7 +302,7 @@ test("preview guard exposes only bounded audio uploads from the exact web origin
   } as RequestInit);
   assert.equal(streamed.status, 413);
   assert.deepEqual(await (await probe()).json(), { text: "through the guard" });
-  for (const path of ["/api/glasses/action", "/api/login/qr/start", "/api/glasses/chats/demo:maya/read"]) {
+  for (const path of ["/api/glasses/action", "/api/login/qr/start", "/api/glasses/chats/demo:maya/read", "/api/transcribe/partial"]) {
     assert.equal((await fetch(base + path, post({}, { Authorization: app.headers.Authorization }))).status, 404);
   }
   for (const path of ["/personal.html", "/v1/audio/transcriptions", "/models/tiny.en.bin"]) {
@@ -207,6 +329,15 @@ test("native tiny.en recognizes real JFK speech through the guarded preview and 
     const app = await pairVoice(await start(t, [mode], { ...env, FIELDLINE_PUBLIC_DICTATION: String(preview) }));
     const base = preview ? await startGuard(t, app) : app.base;
     assert.equal((await (await fetch(base + "/api/health")).json()).voiceEnabled, true);
+    if (!preview) {
+      const provisional = await fetch(base + "/api/transcribe/partial", {
+        method: "POST", headers: app.headers, body: audio.subarray(0, 160000),
+      });
+      assert.equal(provisional.status, 200, await provisional.clone().text());
+      const { text } = await provisional.json();
+      assert.match(text, /my fellow Americans ask not/i);
+      t.diagnostic(`private provisional (first 5 seconds): ${text}`);
+    }
     const since = performance.now();
     const result = await fetch(base + "/api/transcribe", { method: "POST", headers: app.headers, body: audio });
     assert.equal(result.status, 200, await result.clone().text());
