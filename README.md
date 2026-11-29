@@ -56,9 +56,9 @@ Real Telegram sign-in and physical G2 pairing remain unverified; tests use fake 
 
 ## Dictation and reply ideas
 
-Dictation is opt-in per app session. On G2, hold on a message and release to finish. In the HTTPS browser mirror or on localhost, choose **Dictate with this device**, then **Finish recording**. The first attempt shows the audio disclosure; allowing dictation does not turn on the microphone until you start again. Cancel before finishing to discard the clip without uploading it. Cancel after finishing to discard the result locally. Private sending still needs a separate confirmation; the public voice preview only makes drafts. Quick replies work without a microphone.
+Dictation is opt-in per app session. On G2, hold on a message and release to finish. In the browser mirror over HTTPS or on localhost, choose **Dictate with this device**, then **Finish recording**. The first attempt explains where audio goes; allowing dictation does not start the microphone. When you finish, Fieldline puts the transcript in the editable **Draft** for that chat and message. Dictating again appends to the draft; edit or replace the text in its textarea. **Review** is separate, and sending still needs a guarded confirmation. The public preview cannot send. Typing and quick replies work without a microphone.
 
-For local or private use, [set up offline whisper.cpp](deploy/preview/DICTATION.md) or set `STT_API_URL` to a Whisper-compatible transcription URL. The optional `STT_API_KEY` and `STT_MODEL` live on the server. See [dictation verification](docs/dictation-verification.md) for the simulator and browser checks.
+Private [offline whisper.cpp](deploy/preview/DICTATION.md) shows provisional words while you speak. It sends short PCM clips to your Fieldline server; cancelling discards the new dictation but cannot recall clips already sent. Voice search, the public preview, and optional `STT_API_URL` transcription still upload only on Finish. The optional `STT_API_KEY` and `STT_MODEL` live on the server. See [dictation verification](docs/dictation-verification.md) for the simulator and browser checks.
 
 [Dictation test commands and evidence](docs/dictation-verification.md)
 

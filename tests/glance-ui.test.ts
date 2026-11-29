@@ -36,6 +36,9 @@ test("the final page of a long reply has its own send guard", async () => {
     h.app.prepareDictation();
     const text = "I will bring the prototype. ".repeat(35);
     await h.app.voiceText(text);
+    assert.equal(h.app.mode, "draft");
+    while (h.app.frame.footer.includes("Next page")) await h.app.input("tap");
+    await h.app.input("tap"); // draft → review, never send
     h.tick(1500);
     while (h.app.frame.footer.includes("Next page")) await h.app.input("tap");
     await h.app.input("tap");

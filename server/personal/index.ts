@@ -8,7 +8,7 @@ import { PersonalService } from "./service.js";
 import { DemoPersonal } from "./demo.js";
 import { AccountTelegram } from "./mtproto.js";
 import { transcribe } from "./speech.js";
-import { localSpeech, previewPCMLimit } from "./local-speech.js";
+import { localSpeech, previewPCMLimit, partialPCMLimit } from "./local-speech.js";
 import { suggestReplies } from "./reply-suggestions.js";
 import { LoginManager, teleprotoLoginClient, writeFileAtomic } from "./login.js";
 import { ownerApp } from "./owner.js";
@@ -44,6 +44,12 @@ if (publicDictation && (host !== "127.0.0.1" || allowedOrigins.size !== 1 || wil
 const whisper = publicDictation || (!publicDemo && (process.env.FIELDLINE_WHISPER_CLI || process.env.FIELDLINE_WHISPER_MODEL))
   ? await localSpeech(process.env.FIELDLINE_WHISPER_CLI, process.env.FIELDLINE_WHISPER_MODEL)
   : undefined;
+const liveDictation = !publicDemo && !!whisper;
+const partialPath = "/api/transcribe/partial";
+const normalizeRoute = (path: string) => path.toLowerCase().replace(/\/$/, "");
+const rawPCM = (limit: number) => express.raw({ type: "application/octet-stream", limit, inflate: false });
+const readPartial = rawPCM(partialPCMLimit);
+const readFinal = rawPCM(publicDictation ? previewPCMLimit : 960_000);
 const ownerPort = Number(process.env.PERSONAL_OWNER_PORT ?? 3004);
 const ownerLoopback = new URL(`http://127.0.0.1:${demo ? 3004 : ownerPort}`);
 const ownerOrigin = demo ? ownerLoopback : new URL(process.env.PERSONAL_OWNER_ORIGIN ?? ownerLoopback.origin);
@@ -150,7 +156,9 @@ app.get("/api/health", (_req, res) =>
     ok: true,
     mode: demo ? "personal-demo" : "personal",
     synthetic: demo,
+    publicPreview: publicDemo,
     voiceEnabled: !!(whisper || sttUrl),
+    liveDictation,
     publicDictation,
     dictationMaxSeconds: publicDictation ? previewPCMLimit / 32_000 : whisper || sttUrl ? 30 : 0,
     replyIdeasEnabled: !!(replyUrl && replyModel),
@@ -177,8 +185,11 @@ app.get("/api/dialogs", async (_req, res) =>
   res.json({ chats: await provider.dialogs(), watched: service.watched() }),
 );
 app.post(
-  "/api/transcribe",
+  ["/api/transcribe", partialPath],
   (req, res, next) => {
+    const partial = normalizeRoute(req.path) === partialPath;
+    if (partial && !liveDictation)
+      return res.status(404).json({ error: "Live dictation is not available." });
     if (publicDictation && !allowedOrigins.has(req.get("origin") ?? ""))
       return res.status(403).json({ error: "Use the configured preview origin." });
     if (!/^application\/octet-stream$/i.test(req.get("content-type") ?? ""))
@@ -187,9 +198,9 @@ app.post(
       return res.status(415).json({ error: "Send uncompressed audio." });
     if (!whisper && !sttUrl)
       return res.status(503).json({ error: "Configure your speech-to-text service first." });
-    next();
+    res.locals.provisional = partial;
+    (partial ? readPartial : readFinal)(req, res, next);
   },
-  express.raw({ type: "application/octet-stream", limit: publicDictation ? previewPCMLimit : 960_000, inflate: false }),
   async (req, res) => {
     if (!Buffer.isBuffer(req.body))
       throw new Problem(400, "Send raw 16 kHz mono PCM.");
@@ -198,7 +209,10 @@ app.post(
       const cancel = () => abort.abort();
       res.once("close", cancel);
       try {
-        const text = await whisper(req.body, abort.signal, publicDictation ? res.locals.token : undefined);
+        const text = await whisper(req.body, abort.signal, {
+          previewToken: publicDictation ? res.locals.token : undefined,
+          provisional: res.locals.provisional === true,
+        });
         if (!res.destroyed) res.json({ text });
       } catch (error) {
         if (!res.destroyed) throw error;
@@ -344,7 +358,7 @@ app.use(
     _next: express.NextFunction,
   ) => {
     if (res.destroyed) return;
-    if (req.path === "/api/transcribe" && !(e instanceof Problem)) {
+    if (["/api/transcribe", partialPath].includes(normalizeRoute(req.path)) && !(e instanceof Problem)) {
       if ((e as { status?: number })?.status === 413)
         return res.status(413).json({ error: "Recording is too long." });
       return res.status(503).json({ error: "Dictation unavailable. No message was sent." });

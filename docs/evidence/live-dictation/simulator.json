@@ -1,0 +1,13 @@
+{
+  "simulator": "official EvenHub simulator",
+  "audio": "injected SDK-format PCM from a public-domain JFK recording; no simulator microphone",
+  "decoder": "whisper.cpp",
+  "passed": [
+    "genuine hold/release and Back gestures",
+    "consent without capture",
+    "recognized provisional words on official framebuffer",
+    "authoritative draft on official framebuffer",
+    "review and Back preserve draft"
+  ],
+  "syntheticWrites": 0
+}
