@@ -141,10 +141,14 @@ function render(frame: Frame) {
         row.classList.add("focused");
         row.setAttribute("aria-current", "true");
       }
-      const label = document.createElement("strong");
-      label.className = "bubble-sender";
-      label.textContent = sender + ":";
-      row.append(label, preview.slice(label.textContent.length));
+      if (outgoing) {
+        row.textContent = preview;
+      } else {
+        const label = document.createElement("strong");
+        label.className = "bubble-sender";
+        label.textContent = sender + ":";
+        row.append(label, preview.slice(label.textContent.length));
+      }
       return row;
     }),
   );

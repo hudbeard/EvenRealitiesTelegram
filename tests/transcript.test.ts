@@ -5,6 +5,7 @@ import { page } from "../src/glasses/display.js";
 import { GlassesApp, wrap } from "../src/glasses/controller.js";
 import { getTextWidth } from "@evenrealities/pretext";
 import { transcriptWindow } from "../src/glasses/transcript.js";
+import { bubbleFill } from "../src/glasses/bubble-fill.js";
 
 test("the browser preview preserves authored line breaks without carrying over lens wraps", () => {
   const opening = "Update: meet at River Cafe at 6:30 instead of the station.";
@@ -27,6 +28,16 @@ test("the browser preview preserves authored line breaks without carrying over l
   assert.equal(row.preview, `Leo: ${opening}\n\nBring a charger.`);
 });
 
+test("outgoing bubbles show only the authored text, including a literal Me: when present", () => {
+  const message = {
+    id: 1, chatId: "c", sender: "Me", outgoing: true, date: 0,
+    text: "Me: that's what the sign says.\r\nBring a charger.",
+  };
+  const { rows: [row] } = transcriptWindow([message], 0);
+  assert.equal(row.preview, "Me: that's what the sign says.\nBring a charger.");
+  assert.equal(row.lines[0], "Me: that's what the sign says.");
+});
+
 test("incoming and outgoing messages render as opposite-anchored, content-sized lens bubbles", async () => {
   const h = demoHarness();
   try {
@@ -39,20 +50,26 @@ test("incoming and outgoing messages render as opposite-anchored, content-sized 
       [true, false],
     );
     const layout = page(frame);
-    assert.equal(
-      layout.imageObject.length,
-      0,
-      "Message focus must not trigger an icon transfer",
-    );
+    assert(layout.imageObject.length > 0 && layout.imageObject.length <= 2);
     const boxes = layout.textObject.filter((box) =>
       box.containerName!.startsWith("transcript"),
     );
     const [sent, received] = boxes;
+    assert.match(sent.content!.trimStart(), /^I will bring/);
+    let edge = sent.xPosition! + sent.width!;
+    for (const fill of layout.imageObject) {
+      assert.equal(fill.xPosition! + fill.width!, edge);
+      assert.equal(fill.yPosition, sent.yPosition);
+      assert.equal(fill.height, sent.height);
+      assert(fill.width! <= 288 && fill.zOrderIndex! < sent.zOrderIndex!);
+      edge = fill.xPosition!;
+    }
+    assert.equal(edge, sent.xPosition);
     assert(sent.xPosition! > received.xPosition!);
     assert(
       sent.xPosition! + sent.width! > received.xPosition! + received.width!,
     );
-    assert(sent.borderColor! > received.borderColor!);
+
     for (const box of boxes) {
       assert(box.borderWidth! > 0 && box.borderRadius! > 0);
       const inset = 2 * (box.paddingLength! + box.borderWidth!);
@@ -60,7 +77,9 @@ test("incoming and outgoing messages render as opposite-anchored, content-sized 
       assert(widest + inset <= box.width! && box.width! < widest + inset + 16);
     }
     await h.app.input("up");
-    const moved = page(h.app.frame).textObject.filter((box) =>
+    const movedLayout = page(h.app.frame);
+    assert.deepEqual(movedLayout.imageObject, layout.imageObject);
+    const moved = movedLayout.textObject.filter((box) =>
       box.containerName!.startsWith("transcript"),
     );
     assert.deepEqual(
@@ -87,6 +106,7 @@ test("one inbox tap opens a chronological transcript; only the focused row is se
       /Leo: Meet at the station[\s\S]+Leo: Update: meet at River Cafe[\s\S]+Nia: I have a spare charger\./,
     );
     const lens = page(frame).textObject;
+    assert.equal(page(frame).imageObject.length, 0, "Incoming-only chats need no image uploads");
     const cursor = lens.find((box) => box.containerName === "focus")!;
     const focused = lens.find((box) =>
       box.content?.trimStart().startsWith("Leo: Update:"),
@@ -112,6 +132,27 @@ test("one inbox tap opens a chronological transcript; only the focused row is se
     assert.deepEqual(h.p.writes, []);
   } finally {
     h.close();
+  }
+});
+
+test("a wide seven-line fill uses four legal tiles, including when the remainder is under 20px", () => {
+  for (const bubble of [
+    { x: 256, y: 45, width: 290, height: 145 },
+    { x: 76, y: 45, width: 470, height: 193 },
+  ]) {
+    const tiles = bubbleFill([bubble]);
+    assert.equal(tiles.length, 4);
+    const coverage = new Uint8Array(bubble.width * bubble.height);
+    for (const { bounds: tile } of tiles) {
+      assert(tile.width >= 20 && tile.width <= 288);
+      assert(tile.height >= 20 && tile.height <= 144);
+      for (let y = tile.y; y < tile.y + tile.height; y++) {
+        for (let x = tile.x; x < tile.x + tile.width; x++) {
+          coverage[(y - bubble.y) * bubble.width + x - bubble.x]++;
+        }
+      }
+    }
+    assert(coverage.every((pixel) => pixel === 1), "Tiles cannot leave a seam or overlap");
   }
 });
 

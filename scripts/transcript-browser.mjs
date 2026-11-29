@@ -48,6 +48,7 @@ try {
     2,
     "Messages should be visibly grouped into bubbles",
   );
+  assert.equal(await bubbles.first().innerText(), "I will bring the glasses to the station at 6.");
   assert.match(await focused.innerText(), /Can you bring the prototype too\?/);
   assert.equal(
     await focused.evaluate((row) => getComputedStyle(row).outlineWidth),
@@ -136,9 +137,9 @@ try {
     ],
   );
   assert.equal(await bubbles.count(), 3);
-  assert.match(
+  assert.equal(
     (await focused.innerText()).replace(/\s+/g, " "),
-    /I can bring it\./,
+    text,
   );
   assert.match(await page.locator(".thread-state").innerText(), /Demo Sent/);
   await page.screenshot({ path: `${evidence}/browser-receipt.png` });
@@ -166,7 +167,7 @@ try {
     viewportWidths: [320, 390, 768],
     synthetic: true,
     cases: [
-      "opposite anchors and real blue",
+      "opposite anchors, blue outgoing fill and no self prefix",
       "no clipped bubbles",
       "chronological three-message group",
       "focus moves with navigation",

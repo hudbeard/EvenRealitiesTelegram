@@ -2,6 +2,7 @@ import {
   CreateStartUpPageContainer,
   ImageContainerProperty,
   ImageRawDataUpdate,
+  ImageRawDataUpdateResult,
   ListContainerProperty,
   ListItemContainerProperty,
   MenuContainerProperty,
@@ -12,6 +13,12 @@ import {
   type EvenAppBridge,
 } from "@evenrealities/even_hub_sdk";
 import { getTextWidth } from "@evenrealities/pretext";
+import {
+  bubbleFill,
+  bubbleRadius,
+  encodeBubbleFill,
+  type BubbleBounds,
+} from "./bubble-fill.js";
 import type { Frame } from "./controller.js";
 import { clampLines, fitLine, fitWithSuffix } from "./text.js";
 
@@ -40,7 +47,12 @@ function text(
 }
 
 export function page(frame: Frame) {
+  return displayPage(frame).layout;
+}
+
+function displayPage(frame: Frame) {
   const transcript = frame.transcript;
+  const outgoing: BubbleBounds[] = [];
   const y = frame.context ? 82 : 51;
   const height = 245 - y;
   const badge = displayBadge(frame);
@@ -117,8 +129,7 @@ export function page(frame: Frame) {
     // Seven 27px firmware lines plus three bubble edges and two gaps fit
     // above the isolated footer at y=253. The outside gutters hold focus.
     const lineHeight = 27;
-    // Trade the old 1px uniform padding for a second outline pixel. The
-    // effective inset stays at 2px so all seven firmware lines still fit.
+    // Keep the uniform inset at 2px so all seven firmware lines fit.
     const paddingLength = 0;
     const borderWidth = 2;
     const inset = paddingLength + borderWidth;
@@ -130,11 +141,19 @@ export function page(frame: Frame) {
       // room without paying for extra padding on every vertical line budget.
       const padded = row.lines.map((line) => "\u00a0" + line);
       const width = Math.ceil(Math.max(...padded.map(getTextWidth))) + inset * 2 + 6;
+      const x = row.outgoing ? 546 - width : 36;
+      if (row.outgoing) outgoing.push({ x, y: top, width, height });
       textObject.push(
         text(
-          12 + index, `transcript${index}`, row.outgoing ? 546 - width : 36,
-          top, width, height, padded.join("\n"), row.focused ? 4 : 3,
-          { paddingLength, borderWidth, borderRadius: 8, borderColor: row.outgoing ? 9 : 7 },
+          12 + index,
+          `transcript${index}`,
+          x,
+          top,
+          width,
+          height,
+          padded.join("\n"),
+          row.focused ? 4 : 3,
+          { paddingLength, borderWidth, borderRadius: bubbleRadius, borderColor: row.outgoing ? 4 : 7 },
         ),
       );
       if (row.focused) {
@@ -187,9 +206,13 @@ export function page(frame: Frame) {
       }),
     );
   }
-  // The chat title already identifies the view. Skipping an icon here also
-  // keeps a focus move to one display command rather than rebuild + image upload.
-  const imageObject = transcript ? [] : [
+  // The transcript uses the image slots for dim backdrops, not the section icon.
+  const tiles = bubbleFill(outgoing);
+  if (tiles.length) {
+    // SDK stacking is all-or-nothing. Keep native glyphs above each tile.
+    for (const box of textObject) box.zOrderIndex = 4 + box.containerID!;
+  }
+  const imageObject = transcript ? tiles.map(({ image }) => image) : [
     new ImageContainerProperty({
       containerID: 4,
       containerName: "sectionIcon",
@@ -207,7 +230,7 @@ export function page(frame: Frame) {
         ),
       })
     : undefined;
-  return {
+  const layout = {
     containerTotalNum:
       textObject.length + listObject.length + imageObject.length,
     textObject,
@@ -215,6 +238,7 @@ export function page(frame: Frame) {
     imageObject,
     menuObject,
   };
+  return { layout, tiles };
 }
 
 export function displayBadge(frame: Frame) {
@@ -251,16 +275,17 @@ export class GlassesDisplay {
   }
 
   async start(frame: Frame) {
-    const layout = page(frame);
+    const { layout, tiles } = displayPage(frame);
     const result = await this.bridge.createStartUpPageContainer(
       new CreateStartUpPageContainer(layout),
     );
     if (result !== 0) throw new Error("Display refused startup.");
     this.previous = layout;
+    await this.showBubbleFill(tiles);
   }
 
   async render(frame: Frame) {
-    const layout = page(frame);
+    const { layout, tiles } = displayPage(frame);
     const previous = this.previous;
     const signature = (value: typeof layout) =>
       JSON.stringify([
@@ -297,7 +322,29 @@ export class GlassesDisplay {
     const updateIcon = rebuild || this.shown?.icon !== frame.icon;
     this.previous = layout;
     this.shown = frame;
-    if (updateIcon && layout.imageObject.length) await this.showIcon(frame.icon);
+    if (frame.transcript) {
+      if (rebuild) await this.showBubbleFill(tiles);
+    } else if (updateIcon) await this.showIcon(frame.icon);
+  }
+
+  private async showBubbleFill(tiles: ReturnType<typeof bubbleFill>) {
+    try {
+      for (const tile of tiles) {
+        const { containerID, containerName } = tile.image;
+        // The SDK serializes and paces image uploads; never send concurrently.
+        const result = await this.bridge.updateImageRawData(
+          new ImageRawDataUpdate({
+            containerID,
+            containerName,
+            imageData: encodeBubbleFill(tile),
+          }),
+        );
+        if (result !== ImageRawDataUpdateResult.success) throw new Error(result);
+      }
+    } catch (error) {
+      // Native text, outlines and gestures still work if an image cannot load.
+      console.warn("Outgoing bubble fill unavailable:", error);
+    }
   }
 
   private async showIcon(name: string) {

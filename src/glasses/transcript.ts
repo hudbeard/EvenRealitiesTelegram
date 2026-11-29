@@ -23,7 +23,9 @@ function senderLabel(message: Message) {
 }
 
 function attributed(message: Message) {
-  return `${senderLabel(message)}: ${messageText(message)}`;
+  return message.outgoing
+    ? messageText(message)
+    : `${senderLabel(message)}: ${messageText(message)}`;
 }
 
 export function transcriptLines(message: Message) {

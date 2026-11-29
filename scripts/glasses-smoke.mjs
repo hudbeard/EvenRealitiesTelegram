@@ -244,25 +244,34 @@ await tap();
 assert.equal((await frame()).title, "Maya");
 assert.match((await frame()).body, /prototype too/);
 assert.deepEqual((await frame()).transcript.map((row) => row.lines.join("\n")), [
-  "You: I will bring the glasses to the station at 6.",
+  "I will bring the glasses to the station at 6.",
   "Maya: Can you bring the prototype too?",
 ]);
+function checkOutgoingFill(litIn, alphaAt) {
+  const fill = alphaAt(300, 72);
+  assert(fill >= 45 && fill <= 110, `Expected dim outgoing fill, got alpha=${fill}`);
+  assert.equal(litIn(245, 70, 235, 3), 235 * 3, "Outgoing backdrop shows a tile seam");
+  assert.equal(alphaAt(300, 80), 0, "Incoming bubble should stay transparent");
+  assert.equal(alphaAt(300, 76), 0, "Gap between bubbles should stay transparent");
+  const glyphAlpha = Math.max(...Array.from({ length: 215 * 20 }, (_, i) => alphaAt(300 + i % 215, 50 + Math.floor(i / 215))));
+  assert(glyphAlpha > fill + 70, "Native outgoing text must stay brighter than its fill");
+}
 await shot("03-thread", (litIn, alphaAt) => {
-  assert(litIn(150, 45, 382, 1) > 350, "Missing right-anchored outgoing bubble edge");
+  assert(litIn(150, 45, 382, 1) > 300, "Missing right-anchored outgoing bubble edge");
   assert.equal(litIn(36, 45, 80, 27), 0, "Outgoing bubble also rendered on the left");
   assert(litIn(46, 78, 330, 1) > 300, "Missing left-anchored incoming bubble edge");
   assert.equal(litIn(420, 78, 126, 27), 0, "Incoming bubble also rendered on the right");
   for (const y of [45, 46, 78, 79]) {
-    assert(litIn(160, y, 210, 1) > 200, `Bubble edge must be continuous at y=${y}`);
-    assert(alphaAt(300, y) >= 180, `Bubble edge must be visible against the scene at y=${y}`);
+    assert.equal(litIn(244, y, 130, 1), 130, `Bubble edge must be continuous at y=${y}`);
+    assert(alphaAt(300, y) >= 140, `Bubble edge must be visible against the scene at y=${y}`);
   }
-  assert(alphaAt(300, 45) > alphaAt(300, 78), "Outgoing edge should be brighter");
-  assert.equal(alphaAt(300, 47), 0, "Lens bubbles are outlines, not opaque fills");
+  checkOutgoingFill(litIn, alphaAt);
   assert(litIn(12, 81, 24, 27) > 30, "Missing incoming focus indicator");
 });
 await gesture("up");
-assert.match(focusedMessage(await frame()), /^You: I will bring the glasses/);
-await shot("03b-thread-outgoing-focus", (litIn) => {
+assert.match(focusedMessage(await frame()), /^I will bring the glasses/);
+await shot("03b-thread-outgoing-focus", (litIn, alphaAt) => {
+  checkOutgoingFill(litIn, alphaAt);
   assert(litIn(550, 47, 24, 27) > 30, "Missing outgoing focus indicator");
   assert.equal(litIn(12, 81, 24, 27), 0, "Old incoming focus indicator remains visible");
 });
@@ -298,11 +307,15 @@ assert.deepEqual(await history("demo:maya"), original);
 await confirmReviewed();
 assert.equal((await frame()).title, "Maya");
 assert.match((await frame()).context, /Demo Sent/);
-assert.equal(focusedMessage(await frame()), "You: " + chosen);
+assert.equal(focusedMessage(await frame()), chosen);
 const sent = (await history("demo:maya")).at(-1);
 assert.equal(sent.text, chosen);
 assert.equal(sent.replyTo, 11);
-await shot("06-inline-receipt");
+await shot("06-inline-receipt", (litIn, alphaAt) => {
+  assert(alphaAt(300, 72) > 0, "Earlier outgoing bubble lost its fill");
+  assert.equal(alphaAt(300, 80), 0, "Earlier and new bubble fills leaked into the incoming row");
+  assert(litIn(490, 115, 38, 20) === 38 * 20, "New outgoing bubble has no continuous fill");
+});
 
 await gesture("context_menu");
 await shot("07-shortcuts");
@@ -398,9 +411,16 @@ assert.equal((await frame()).transcript.length, 1);
 assert.equal((await frame()).transcript[0].lines.length, 7);
 assert.match((await frame()).transcript[0].lines.at(-1), /…$/);
 assert.match((await frame()).footer, /Tap  Read/);
-await shot("14-long-transcript", (litIn) => {
+await shot("14-long-transcript", (litIn, alphaAt) => {
+  const fill = alphaAt(500, 47);
+  assert(fill >= 45 && fill <= 110, `Expected dim fill in long bubble, got alpha=${fill}`);
+  assert.equal(litIn(240, 185, 290, 10), 290 * 10, "Long outgoing bubble has a tile seam");
   for (let i = 0; i < 7; i++) {
-    assert(litIn(100, 51 + i * 27, 430, 21) > 70, "Missing long transcript line " + (i + 1));
+    let brightPixels = 0;
+    for (let y = 51 + i * 27; y < 72 + i * 27; y++) {
+      for (let x = 106; x < 530; x++) if (alphaAt(x, y) > fill + 70) brightPixels++;
+    }
+    assert(brightPixels > 70, "Missing bright glyphs on long transcript line " + (i + 1));
   }
   assert.equal(litIn(12, 239, 552, 14), 0, "Transcript overlaps footer gap");
   assert(litIn(12, 253, 140, 35) > 80, "Missing Read label");
@@ -418,7 +438,8 @@ await shot("15-long-read-last");
 const entries = (await request(sim + "/api/console")).entries;
 const boot401 = entries.filter(isExpiredBootDialogs401);
 const errors = entries.filter(
-  (entry) => entry.level === "error" && !isExpiredBootDialogs401(entry),
+  (entry) => (entry.level === "error" && !isExpiredBootDialogs401(entry)) ||
+    entry.message.startsWith("Outgoing bubble fill unavailable:"),
 );
 assert.ok(
   boot401.length <= boot401s,
@@ -427,8 +448,8 @@ assert.ok(
 assert.deepEqual(errors, []);
 const result = "PASS: " +
     count +
-    " framebuffers; five inbox rows; left/right bubble edges, brighter outgoing outline, chronological three-message thread, moving focus, seven-line long preview and exact Read; exact reply, cancellation, inline receipt; shortcuts, save, reaction, and Catch-up source.";
-await writeFile("artifacts/glasses/report.json", JSON.stringify({
+    " framebuffers; five inbox rows; outlined incoming and filled outgoing bubbles, chronological three-message thread, moving focus, seven-line long preview and exact Read; exact reply, cancellation, inline receipt; shortcuts, save, reaction, and Catch-up source.";
+await writeFile(join(evidence, "report.json"), JSON.stringify({
   source: "official Even Hub simulator automation",
   synthetic: true,
   physicalDevice: false,

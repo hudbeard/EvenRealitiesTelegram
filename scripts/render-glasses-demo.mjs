@@ -41,7 +41,7 @@ const scenes = [
     seconds: 7,
     title: "The same chat in the browser",
     blurb:
-      "The browser uses blue outgoing bubbles. The monochrome glasses use outlines.",
+      "Outgoing bubbles are blue in the browser and dim green on the monochrome glasses.",
     views: [mirror],
   },
   {
