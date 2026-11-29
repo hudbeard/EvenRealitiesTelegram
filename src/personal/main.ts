@@ -23,6 +23,12 @@ type Stage =
 const root = document.getElementById("app")!;
 root.innerHTML = shell();
 const el = (id: string) => document.getElementById(id)!;
+const composerReact = document.createElement("button");
+composerReact.type = "button";
+composerReact.className = "button-secondary composer-react-button";
+composerReact.hidden = true;
+buttonLabel(composerReact, "thumb", "React");
+el("reply-context").after(composerReact);
 const apiBase = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
 let refreshFailed = false,
   refreshing = false;
@@ -458,6 +464,8 @@ function syncUI() {
     active?.text ?? "Select a source above to start.";
   (el("review-reply") as HTMLButtonElement).disabled =
     !active || !draftField.value.trim() || busy;
+  composerReact.hidden = !active || active.chatId !== activeChat?.id;
+  composerReact.disabled = busy || captureState !== "idle";
   (el("voice-reply") as HTMLButtonElement).disabled =
     !active || !voiceEnabled || !ready || captureState === "transcribing";
   buttonLabel(
@@ -784,6 +792,15 @@ async function refresh() {
     syncUI();
   }
 }
+function showMessageReaction(row: HTMLElement, reaction: string) {
+  const badge = text("span", reaction, "message-reaction");
+  badge.setAttribute("aria-hidden", "true");
+  const label = row.dataset.openLabel;
+  row.setAttribute("aria-label", `${label}. You reacted with ${reaction}`);
+  row.querySelector(".message-reaction")?.remove();
+  row.querySelector("small")!.append(badge);
+}
+
 async function openChat(chat: Chat, search = "") {
   const ownsBusy = !busy;
   if (ownsBusy) {
@@ -892,10 +909,9 @@ async function openChat(chat: Chat, search = "") {
       const b = document.createElement("button");
       b.className = "message " + (m.outgoing ? "outgoing" : "");
       b.dataset.messageId = String(m.id);
-      b.setAttribute(
-        "aria-label",
-        `Open message from ${m.sender}${valid ? " at " + date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : ""}`,
-      );
+      b.dataset.chatId = m.chatId;
+      b.dataset.openLabel = `Open message from ${m.sender}${valid ? " at " + date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : ""}`;
+      b.setAttribute("aria-label", b.dataset.openLabel);
       const sender = text("span", "", "sender-row");
       sender.append(
         text("strong", m.sender),
@@ -926,6 +942,7 @@ async function openChat(chat: Chat, search = "") {
         ),
         metadata,
       );
+      if (m.myReaction) showMessageReaction(b, m.myReaction);
       b.onclick = () => safe(() => openSource(chat.id, m.id));
       el("messages").append(b);
     }
@@ -1098,36 +1115,45 @@ async function action(
         return;
       }
       syncUI();
+      const confirmed = pending!;
       const r = await api("/action", {
         operationId,
-        action: pending,
+        action: confirmed,
         revision: active!.revision,
         confirmed: true,
       });
       outcome =
         r.status === "sent"
-          ? `${synthetic ? "SYNTHETIC DEMO RECEIPT" : "TELEGRAM CONFIRMED"}\n\n${pending!.kind === "reply" ? "Reply sent as you." : pending!.kind === "save" ? "Forwarded to your Saved Messages." : "Reaction applied."}${r.result?.messageId ? "\nMessage #" + r.result.messageId : ""}`
+          ? `${synthetic ? "SYNTHETIC DEMO RECEIPT" : "TELEGRAM CONFIRMED"}\n\n${confirmed.kind === "reply" ? "Reply sent as you." : confirmed.kind === "save" ? "Forwarded to your Saved Messages." : "Reaction applied."}${r.result?.messageId ? "\nMessage #" + r.result.messageId : ""}`
           : "Delivery uncertain.\nCheck Telegram before taking another action.\nNo automatic retry.";
       stage = "outcome";
       note(
         r.status === "sent"
           ? synthetic
             ? "Demo " +
-              (pending!.kind === "reply"
+              (confirmed.kind === "reply"
                 ? "reply"
-                : pending!.kind === "react"
+                : confirmed.kind === "react"
                   ? "reaction"
                   : "save") +
               " confirmed. No Telegram message was sent."
-            : pending!.kind === "reply"
+            : confirmed.kind === "reply"
               ? "Your reply was sent."
-              : pending!.kind === "save"
+              : confirmed.kind === "save"
                 ? "Message saved to Saved Messages."
                 : "Reaction confirmed."
           : "Delivery could not be verified. Check Telegram before taking another action.",
       );
-      console.log("PERSONAL_OUTCOME", r.status, pending!.kind);
-      if (r.status === "sent" && activeChat) {
+      console.log("PERSONAL_OUTCOME", r.status, confirmed.kind);
+      if (r.status === "sent" && confirmed.kind === "react") {
+        if (activeChat?.id === confirmed.chatId && confirmed.reaction) {
+          const row = el("messages").querySelector<HTMLElement>(
+            `[data-message-id="${confirmed.messageId}"]`,
+          );
+          if (row?.dataset.chatId === confirmed.chatId)
+            showMessageReaction(row, confirmed.reaction);
+        }
+      } else if (r.status === "sent" && activeChat) {
         try {
           await openChat(activeChat);
         } catch {
@@ -1270,6 +1296,7 @@ async function reviewChosen(choiceIndex: number) {
 }
 el("review-reply").onclick = () => safe(() => reviewChosen(0));
 el("react").onclick = () => safe(() => reviewChosen(1));
+composerReact.onclick = () => safe(() => reviewChosen(1));
 el("save-message").onclick = () => safe(() => reviewChosen(2));
 el("review-confirm").onclick = () => safe(() => action("tap", true));
 for (const id of ["review-cancel", "review-close"])

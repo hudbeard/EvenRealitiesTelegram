@@ -136,11 +136,12 @@ export class DemoPersonal implements PersonalProvider {
       });
       return { messageId: id };
     }
+    const sourceIndex = this.messages.findIndex(
+      (m) => m.chatId === action.chatId && m.id === action.messageId,
+    );
+    const source = this.messages[sourceIndex];
+    if (!source) throw new Error("Source not found");
     if (action.kind === "save") {
-      const source = this.messages.find(
-        (m) => m.chatId === action.chatId && m.id === action.messageId,
-      );
-      if (!source) throw new Error("Source not found");
       const saved = await this.saved(),
         id = 100 + this.writes.length;
       this.messages.push({
@@ -150,9 +151,11 @@ export class DemoPersonal implements PersonalProvider {
         sender: "You",
         outgoing: true,
         date: Date.now(),
+        myReaction: undefined,
       });
       return { messageId: id };
     }
+    this.messages[sourceIndex] = { ...source, myReaction: action.reaction };
     return {};
   }
   async read(chatId: string, messageId: number) {

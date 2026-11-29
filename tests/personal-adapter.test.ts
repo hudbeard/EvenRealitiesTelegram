@@ -69,3 +69,42 @@ test("account adapter uses resolved peer identity, preserves exact reply text, a
   });
   assert.ok(calls[3].args[0] instanceof Api.messages.SendReaction);
 });
+
+test("account history exposes only the latest standard emoji chosen by this account", async () => {
+  const peer = new Api.InputPeerSelf();
+  const count = (emoticon: string, chosenOrder?: number) =>
+    new Api.ReactionCount({
+      count: 1,
+      reaction: new Api.ReactionEmoji({ emoticon }),
+      chosenOrder,
+    });
+  const client = {
+    async getMe() {
+      return { id: "123" };
+    },
+    async getMessages(input: Api.TypeInputPeer) {
+      assert.deepEqual(input, peer);
+      return [
+        {
+          id: 1,
+          reactions: new Api.MessageReactions({ results: [count("👍"), count("❤️", 0)] }),
+        },
+        {
+          id: 2,
+          reactions: new Api.MessageReactions({ results: [count("👍"), count("✅")] }),
+        },
+        {
+          id: 3,
+          reactions: new Api.MessageReactions({ results: [count("👍", 2), count("❤️", 1)] }),
+        },
+        { id: 4 },
+      ].map((m) => ({ date: 100, message: "Example", ...m }));
+    },
+  } as unknown as TelegramClient;
+  const account = new AccountTelegram(client);
+  const { messages } = await account.history(await account.saved());
+  assert.deepEqual(
+    messages.map((m) => m.myReaction),
+    ["❤️", undefined, "👍", undefined],
+  );
+});

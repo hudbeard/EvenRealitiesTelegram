@@ -107,6 +107,19 @@ export class AccountTelegram implements PersonalProvider {
           : sender && "title" in sender
             ? sender.title
             : undefined;
+      let myReaction: string | undefined;
+      let latestOrder = -Infinity;
+      for (const { chosenOrder, reaction } of m.reactions?.results ?? []) {
+        // An absent chosenOrder is someone else's reaction; zero is valid.
+        if (
+          chosenOrder !== undefined &&
+          chosenOrder > latestOrder &&
+          reaction instanceof Api.ReactionEmoji
+        ) {
+          latestOrder = chosenOrder;
+          myReaction = reaction.emoticon;
+        }
+      }
       return {
         id: m.id,
         chatId: chat.id,
@@ -117,6 +130,7 @@ export class AccountTelegram implements PersonalProvider {
         replyTo: m.replyToMsgId,
         editedAt: m.editDate ? m.editDate * 1000 : undefined,
         media: m.media?.className,
+        myReaction,
       };
     });
     const sponsored: Sponsored[] = [];

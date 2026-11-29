@@ -5,6 +5,40 @@ import { Problem, Store } from "../server/store.js";
 import { PersonalService } from "../server/personal/service.js";
 import { DemoPersonal } from "../server/personal/demo.js";
 import { catchup } from "../server/personal/brief.js";
+
+test("confirmed demo reactions belong to one chat and message, not a saved copy", async (t) => {
+  const provider = new DemoPersonal();
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const service = new PersonalService(store, provider);
+  const chatId = "demo:maya";
+  const otherChatId = "demo:crew";
+  await service.select([chatId, otherChatId]);
+  const source = (await service.history(chatId)).messages.find(
+    (m) => m.id === 11,
+  )!;
+  provider.messages.push({ ...source, chatId: otherChatId });
+  const target = { chatId, messageId: source.id };
+  const reaction = await service.act(
+    randomUUID(),
+    { kind: "react", ...target, reaction: "❤️" },
+    source.revision,
+  );
+  assert.equal(reaction.status, "sent");
+  const maya = (await service.history(chatId)).messages;
+  assert.deepEqual(maya.map((m) => m.myReaction), [undefined, "❤️"]);
+  const other = (await service.history(otherChatId)).messages.find(
+    (m) => m.id === source.id,
+  );
+  assert.ok(other);
+  assert.equal(other.myReaction, undefined);
+  const save = await service.act(randomUUID(), { kind: "save", ...target }, source.revision);
+  assert.equal(save.status, "sent");
+  const [saved] = (await provider.history(await provider.saved())).messages;
+  assert.equal(saved.text, source.text);
+  assert.equal(saved.myReaction, undefined);
+});
+
 test("edits to older already-read sources appear after the checkpoint without inventing a plan change", () => {
   const cards = catchup(
     [{ id: "one", title: "Chat", kind: "dm", unread: 0, readMaxId: 10 }],

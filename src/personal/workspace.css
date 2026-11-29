@@ -2004,3 +2004,29 @@ dialog details {
   font-size: 12px !important;
   line-height: 1.6;
 }
+
+.message-reaction {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-inline-start: 4px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: #eef4e9;
+  color: #273b24;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.composer-react-button {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  .composer-react-button:not([hidden]) {
+    display: inline-flex;
+    min-height: 44px;
+    margin-block: 4px;
+  }
+}
