@@ -82,7 +82,7 @@ export function page(frame: Frame) {
       hints ? actionWidth : 552,
       35,
       fitLine(primary, hints ? actionWidth - 5 : 548),
-      frame.icon === "send" || transcript ? 4 : 2,
+      frame.icon === "send" || frame.compose || transcript ? 4 : 2,
     ),
     ...(hints
       ? [text(11, "hints", hintsX, 253, 564 - hintsX, 35, fitLine(hints, 560 - hintsX), 3)]
@@ -160,7 +160,7 @@ export function page(frame: Frame) {
   } else {
     textObject.push(
       text(6, "body", 12, y, 552, height, frame.body, 4, {
-        ...(frame.icon === "send"
+        ...(frame.icon === "send" || frame.compose
           ? {
               paddingLength: 8,
               borderWidth: 1,
@@ -213,7 +213,7 @@ export function displayFooter(frame: Frame) {
   const parts = frame.footer
     .split(/ {3,}| · (?=Hold {2})/)
     .map((part) => part.trim().replace(/ {2,}/, ": "));
-  if ((frame.icon === "send" && !frame.split) || frame.transcript) {
+  if (((frame.icon === "send" || frame.compose) && !frame.split) || frame.transcript) {
     const tap = parts.findIndex((part) => part.startsWith("Tap: "));
     if (tap >= 0) {
       const [primary] = parts.splice(tap, 1);

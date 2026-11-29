@@ -1,0 +1,21 @@
+{
+  "browser": "Chromium",
+  "microphone": "synthetic MediaStream; no physical microphone",
+  "transcript": "whisper.cpp recognition of recorded JFK speech",
+  "live": false,
+  "publicPreview": true,
+  "partialPCMBytes": [],
+  "finalPCMBytes": 276480,
+  "confirmedSyntheticWrites": 0,
+  "passed": [
+    "consent without capture",
+    "permission denial",
+    "cancel before first upload",
+    "editable transcript appends to original reply draft",
+    "failed STT preserves draft",
+    "no textarea autofocus",
+    "review guard and Back preserve edits",
+    "public preview cannot send",
+    "no provisional uploads"
+  ]
+}

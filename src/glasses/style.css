@@ -145,6 +145,7 @@ button:hover {
   background: #30422c;
 }
 button:focus-visible,
+textarea:focus-visible,
 a:focus-visible,
 summary:focus-visible {
   outline: 3px solid #b7f487;
@@ -184,6 +185,46 @@ small {
   color: #18251b;
   font-weight: 700;
 }
+.compose-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#thread-compose { justify-content: center; margin: 0 0 12px; }
+.compose-actions button { font-size: 14px; min-height: 44px; }
+.composer {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 16px;
+  background: #18251b;
+  border: 1px solid #52704a;
+  border-radius: 12px;
+  scroll-margin: 14px;
+}
+.composer p { margin: 0; font-size: 13px; color: #b9cbb8; }
+#draft-to { color: #c4ee99; font-weight: 700; }
+#draft-reply { max-height: 4.4em; overflow: auto; overflow-wrap: anywhere; }
+.composer label { font-size: 15px; font-weight: 700; }
+.composer textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 12px;
+  border: 1px solid #52704a;
+  border-radius: 8px;
+  background: #101711;
+  color: #eaf2e8;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+}
+#draft-review:enabled { background: #c4ee99; color: #18251b; font-weight: 700; }
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+#live-panel {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid #52704a;
+  border-radius: 8px;
+  text-align: left;
+}
+#live-panel strong { color: #c4ee99; font-size: 13px; }
+#live-panel p { margin-top: 4px; max-height: 7em; overflow: auto; white-space: pre-wrap; }
 details {
   margin-top: 40px;
   border-top: 1px solid #304130;
