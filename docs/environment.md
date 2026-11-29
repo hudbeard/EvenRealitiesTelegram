@@ -1,6 +1,6 @@
 # Development environment verification
 
-Verified November 18, 2026, before the competition build window. This setup installs existing official tools only; it is not application implementation.
+Historical Windows tooling check from November 18, 2026, before the competition build window. It installed the official tools but no application code. Use the [current quickstart](../README.md#try-it-locally) to run Fieldline.
 
 ## Observed versions
 

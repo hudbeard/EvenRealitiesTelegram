@@ -1,32 +1,16 @@
-# Fieldline — Heads Up hackathon
+# Fieldline at the Heads Up hackathon
 
-**Team:** Hudson Beard · **Track:** Messaging & News
-**Deadline:** November 29, 2026, 19:59 UTC (1:59 p.m. Central)
-**Source:** [hudbeard/EvenRealitiesTelegram](https://github.com/hudbeard/EvenRealitiesTelegram)
-**Walkthrough:** [44-second official-simulator demo](docs/media/fieldline-glasses-demo.mp4) (synthetic conversations)
+Hudson Beard built Fieldline for the [Heads Up hackathon](https://dorahacks.io/hackathon/even-realities/detail), in the Messaging & News track. The build window opened November 23, 2026 at 08:00 UTC. The submission deadline was set for November 29 at 19:59 UTC. See the [build-period disclosure](README.md#build-period-disclosure) for the preparation that preceded it.
 
-Fieldline brings your personal Telegram inbox to Even Realities G2. Swipe through unread chats, preview and open a thread, then review the exact outgoing text before sending. Catch-up takes you straight to the message behind a plan change, reply, or question. No message is sent without an explicit confirmation.
+- [Official-simulator video](docs/media/fieldline-glasses-demo.mp4), using synthetic conversations.
+- [Run the local demo](README.md#try-it-locally) without a Telegram account, API keys, or physical glasses.
+- [Walk through the inbox, reply review, and Catch-up](DEMO_WALKTHROUGH.md).
 
-## Show it in one minute
+These materials are not a record of submission or acceptance by DoraHacks. Physical G2/R1 behavior and real Telegram delivery were not verified.
 
-1. Start in **Chats**. Five rows fit beside a preview; swiping moves the selection without moving the list until it reaches the edge.
-2. Tap an unread chat and read the thread. Swipe through to the next unread chat.
-3. Tap a message, swipe through suggested replies, then tap **Send now**. Double tap cancels instead. The local synthetic demo verifies the exact outgoing reply and displays a receipt.
-4. Open **Catch-up**, select a card, and open its source message. The card shows where the excerpt came from.
+## Earlier prototypes
 
-## Judge setup
+The early crew bot and the phone-first personal-account prototype are not setup options for the current glasses app. Their source, recordings, and verification records remain in the Git snapshots below. Use each snapshot’s instructions with that snapshot only.
 
-Install Node 24.18+, then:
-
-```sh
-npm ci && npm ci --prefix .tooling
-npm run build
-npm run personal:demo        # Terminal 1
-npm run glasses:simulate     # Terminal 2
-```
-
-No Telegram account, keys, live speech provider, or physical glasses required. The local synthetic demo is fully interactive; [public-demo deployment](docs/account-linking.md#temporary-public-demo-including-a-shared-vps) is separate from private account linking. Do not enter real messages or credentials in any public demo.
-
-A real account links privately using Telegram MTProto, not Telegram’s website identity/OIDC. The glasses display an expiring pairing code; the owner approves the code on the private server. See [account linking](docs/account-linking.md) and [technical verification](docs/glance-ui.md). Physical G2/R1, live Telegram delivery, and transcription with a live provider are not claimed.
-
-Before submitting, attach the repository and current walkthrough. Use the [submission copy](docs/submission-draft.md); retain the README’s build-period disclosure. This repository does not submit to DoraHacks automatically.
+- Crew bot: [source and setup](https://github.com/hudbeard/EvenRealitiesTelegram/tree/20731e274c8ace556a8b2af1693bb76fa73ed38a) · [verification](https://github.com/hudbeard/EvenRealitiesTelegram/blob/b65fafeea90e9b4ffbb112cc1f48a5c0dd6c3bc4/docs/verification.md) · [recording](https://github.com/hudbeard/EvenRealitiesTelegram/blob/20731e274c8ace556a8b2af1693bb76fa73ed38a/docs/media/fieldline-demo.mp4)
+- Phone-first personal account: [source and setup](https://github.com/hudbeard/EvenRealitiesTelegram/tree/329d5097c16b9ebb016b70770d0aa6080ce10065) · [verification and recording](https://github.com/hudbeard/EvenRealitiesTelegram/blob/329d5097c16b9ebb016b70770d0aa6080ce10065/docs/personal-account.md)
