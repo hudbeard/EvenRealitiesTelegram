@@ -380,7 +380,7 @@ test("ux must4: the compact thread header keeps UNREAD until seen; live inbox ba
     await h.app.settled();
     await h.app.input("up");
     assert.equal(h.app.frame.context, undefined);
-    assert.match(h.app.frame.transcript?.find((row) => row.focused)?.lines[0] ?? "", /^You:/);
+    assert.match(h.app.frame.transcript?.find((row) => row.focused)?.lines[0] ?? "", /^I will bring/);
     // A live (non-synthetic) inbox shows total unread instead of DEMO.
     h.app.synthetic = false;
     await h.app.home();
