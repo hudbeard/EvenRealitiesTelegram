@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
 
 const sim = process.env.SIMULATOR_URL ?? "http://127.0.0.1:9899";
 const server = process.env.GLASSES_SERVER_URL ?? "http://127.0.0.1:3003";
-await mkdir("artifacts/glasses", { recursive: true });
+const evidence = process.env.FIELDLINE_EVIDENCE ?? "artifacts/glasses";
+await mkdir(evidence, { recursive: true });
 
 async function request(url, body, token) {
   const response = await fetch(url, {
@@ -130,7 +132,12 @@ async function shortcut(label) {
 }
 let count = 0;
 async function shot(name, check) {
-  const response = await fetch(sim + "/api/screenshot/glasses");
+  // Frame logs are emitted before the simulator finishes drawing every box.
+  // Give the native renderer a beat before asserting exact pixel geometry.
+  await delay(300);
+  const response = await fetch(sim + "/api/screenshot/glasses", {
+    signal: AbortSignal.timeout(6000),
+  });
   assert(response.ok);
   const raw = Buffer.from(await response.arrayBuffer());
   const png = await sharp(raw)
@@ -150,11 +157,11 @@ async function shot(name, check) {
     }
     return count;
   }, (x, y) => png.data[(y * png.info.width + x) * 4 + 3]);
-  await writeFile("artifacts/glasses/" + name + ".raw.png", raw);
+  await writeFile(join(evidence, name + ".raw.png"), raw);
   await sharp(png.data, { raw: png.info })
     .flatten({ background: "#07140c" })
     .png()
-    .toFile("artifacts/glasses/" + name + ".png");
+    .toFile(join(evidence, name + ".png"));
   count++;
   console.log(name, (await frame()).title);
 }
