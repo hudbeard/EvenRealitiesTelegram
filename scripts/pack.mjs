@@ -1,9 +1,11 @@
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir, readdir, rm } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 // Crew prototype archived - only glasses/personal modes now (Designer fix #15)
 const backend = new URL(
   process.env.FIELDLINE_BACKEND_URL ?? "http://127.0.0.1:3003",
 );
+const judge = process.env.FIELDLINE_PACKAGE_MODE === "judge";
+if (judge && backend.protocol !== "https:") throw new Error("Judge packages require the verified HTTPS demo origin.");
 if (
   !["http:", "https:"].includes(backend.protocol) ||
   backend.username ||
@@ -28,14 +30,21 @@ run(["node_modules/typescript/bin/tsc", "--noEmit"]);
 run(["node_modules/vite/bin/vite.js", "build"], {
   ...process.env,
   VITE_API_BASE: backend.origin,
+  VITE_JUDGE_PACKAGE: judge ? "true" : "false",
 });
+if (judge) {
+  await rm("dist/personal.html", { force: true });
+  for (const f of await readdir("dist/assets")) {
+    if (f.startsWith("personal-")) await rm("dist/assets/" + f);
+  }
+}
 const manifest = JSON.parse(await readFile("app.json", "utf8"));
 // Always use glasses.html entrypoint
 manifest.entrypoint = "glasses.html";
 manifest.permissions = [
   {
     name: "network",
-    desc: "Browse Telegram conversations and send explicitly confirmed actions through your server.",
+    desc: judge ? "Browse fictional chats and request fixture-only AI reply ideas. No message can be sent." : "Browse Telegram conversations and send explicitly confirmed actions through your server.",
     whitelist: [backend.origin],
   },
 ];
@@ -43,7 +52,7 @@ await mkdir("artifacts", { recursive: true });
 if (process.env.FIELDLINE_VOICE !== "false")
   manifest.permissions.push({
     name: "g2-microphone",
-    desc: "Capture a held-to-record reply and transcribe it for explicit review before sending.",
+    desc: judge ? "Record only with consent to create a draft in the synthetic preview. Sending is disabled." : "Capture a held-to-record reply and transcribe it for explicit review before sending.",
   });
 await writeFile(
   "artifacts/app.packaged.json",

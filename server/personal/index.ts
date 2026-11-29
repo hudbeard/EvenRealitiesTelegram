@@ -10,6 +10,7 @@ import { AccountTelegram } from "./mtproto.js";
 import { transcribe } from "./speech.js";
 import { localSpeech, previewPCMLimit, partialPCMLimit } from "./local-speech.js";
 import { replyProviderUrl, replySuggestionCache, suggestReplies } from "./reply-suggestions.js";
+import { judgeFixtureId, judgeReplyClient, judgeSourceRequest } from "./judge-replies.js";
 import { LoginManager, teleprotoLoginClient, writeFileAtomic } from "./login.js";
 import { ownerApp } from "./owner.js";
 import { SignedOutProvider, SwitchableProvider } from "./switchable.js";
@@ -25,6 +26,7 @@ const demo = mode !== "--live",
   replyUrl = publicDemo ? undefined : process.env.REPLY_AI_URL,
   replyModel = publicDemo ? undefined : process.env.REPLY_AI_MODEL;
 const publicDictation = publicDemo && process.env.FIELDLINE_PUBLIC_DICTATION === "true";
+const judgeReplies = publicDemo && process.env.FIELDLINE_JUDGE_REPLIES === "true";
 const replyIdeas = (() => {
   if (!replyUrl || !replyModel) return;
   const config = { url: replyUrl, model: replyModel, key: process.env.REPLY_AI_KEY,
@@ -46,8 +48,12 @@ const validOrigin = (value: string) => {
 };
 if (!wildcardCors && ![...allowedOrigins].every(validOrigin))
   throw new Error("Set PERSONAL_ORIGIN to exact HTTPS/loopback origins (comma-separated), or an explicitly observed null origin. Only a demo permits *.");
-if (publicDictation && (host !== "127.0.0.1" || allowedOrigins.size !== 1 || wildcardCors || allowedOrigins.has("null")))
-  throw new Error("Preview dictation requires a loopback listener and one exact HTTPS/loopback web origin.");
+if ((publicDictation || judgeReplies) && (host !== "127.0.0.1" || allowedOrigins.size !== 1 || wildcardCors || allowedOrigins.has("null")))
+  throw new Error("Interactive previews require loopback and one exact HTTPS/loopback web origin.");
+const judgeClient = judgeReplies ? judgeReplyClient(Number(process.env.FIELDLINE_JUDGE_REPLY_PORT),
+  (await readFile(resolve(process.env.CREDENTIALS_DIRECTORY || "/nonexistent", "fixture-key"), "utf8")).trim()) : undefined;
+const judgeRoute = /^\/glasses\/chats\/demo(?::|%3a)(?:maya|crew)\/reply-ideas$/;
+const judgeAttempts = new Map<string, number>();
 const whisper = publicDictation || (!publicDemo && (process.env.FIELDLINE_WHISPER_CLI || process.env.FIELDLINE_WHISPER_MODEL))
   ? await localSpeech(process.env.FIELDLINE_WHISPER_CLI, process.env.FIELDLINE_WHISPER_MODEL)
   : undefined;
@@ -168,7 +174,8 @@ app.get("/api/health", (_req, res) =>
     liveDictation,
     publicDictation,
     dictationMaxSeconds: publicDictation ? previewPCMLimit / 32_000 : whisper || sttUrl ? 30 : 0,
-    replyIdeasEnabled: !!replyIdeas,
+    replyIdeasEnabled: !!(replyIdeas || judgeClient),
+    ...(judgeClient ? { judgeReplyIdeas: true } : {}),
     telegramSignedIn: demo || provider.signedIn,
   }),
 );
@@ -181,10 +188,11 @@ app.use("/api", (req, res, next) => {
   res.locals.token = token;
   next();
 });
-// With preview dictation enabled, even direct loopback access cannot make content writes.
+// An interactive preview cannot perform content writes even via direct loopback.
 app.use("/api", (req, res, next) => {
-  if (publicDictation && req.method !== "GET" && req.method !== "HEAD" &&
-      !(req.method === "POST" && ["/transcribe", "/logout"].includes(req.path)))
+  if ((publicDictation || judgeReplies) && req.method !== "GET" && req.method !== "HEAD" &&
+      !(req.method === "POST" && (req.path === "/logout" ||
+        (publicDictation && req.path === "/transcribe") || (judgeReplies && judgeRoute.test(normalizeRoute(req.path))))))
     return res.status(404).json({ error: "Not available in the synthetic preview." });
   next();
 });
@@ -253,6 +261,26 @@ app.get("/api/glasses/chats/:id/messages", async (req, res) =>
   ),
 );
 app.post("/api/glasses/chats/:id/reply-ideas", async (req, res) => {
+  if (judgeClient) {
+    if (!judgeSourceRequest(req.body)) throw new Problem(400, "Open a fixture message for reply ideas.");
+    const history = await service.accountHistory(req.params.id, "", req.body.messageId + 1);
+    const source = history.messages.find(message => message.id === req.body.messageId);
+    if (!source || source.revision !== req.body.revision) throw new Problem(409, "The message changed. Reopen it for reply ideas.");
+    const fixture = judgeFixtureId(req.params.id, req.body, source);
+    if (!fixture) return res.json({ replies: [] });
+    const token: string = res.locals.token;
+    if (res.destroyed) return;
+    if (!store.authorize(token)) throw new Problem(401, "Pair the display first.");
+    const now = Date.now();
+    const key = createHash("sha256").update(token).digest("hex");
+    for (const [attempt, expires] of judgeAttempts) if (now >= expires) judgeAttempts.delete(attempt);
+    if (judgeAttempts.has(key) || judgeAttempts.size >= 64) return res.status(429).json({ replies: [] });
+    judgeAttempts.set(key, now + 1500);
+    const replies = await judgeClient(fixture);
+    if (res.destroyed) return;
+    if (!store.authorize(token)) throw new Problem(401, "Pair the display first.");
+    return res.json({ replies });
+  }
   if (!replyIdeas) return res.json({ replies: [] });
   const { messageId, revision } = req.body ?? {};
   if (

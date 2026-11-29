@@ -149,6 +149,7 @@ export class GlassesApp {
   get voiceSearchEnabled() { return this.voiceEnabled && !this.publicPreview; }
   dictationMaxSeconds = 30;
   replyIdeasEnabled = false;
+  judgeReplyIdeas = false;
   active = true;
   chats: Chat[] = [];
   watched: string[] = [];
@@ -171,6 +172,7 @@ export class GlassesApp {
         source: Source;
         choices: { text: string; ai?: boolean }[];
         index: number;
+        judgeAI?: "waiting" | "ready";
       }
     | undefined;
   readContext?: string;
@@ -283,6 +285,7 @@ export class GlassesApp {
     this.dictationMaxSeconds = Number.isInteger(seconds) && seconds > 0 && seconds <= 30
       ? seconds : this.publicPreview ? 10 : 30;
     this.replyIdeasEnabled = h.replyIdeasEnabled === true;
+    this.judgeReplyIdeas = this.publicPreview && this.replyIdeasEnabled && h.judgeReplyIdeas === true;
     await this.home();
   }
   async refresh() {
@@ -1046,6 +1049,7 @@ export class GlassesApp {
     if (this.editableDrafts.has(this.draftKey(source))) return this.showDraft();
     const existing = this.draft ? [{ text: this.draft }] : [];
     const fallback = replyChoices(source).map(([, text]) => ({ text }));
+    const requestIdeas = this.replyIdeasEnabled && (!this.publicPreview || this.judgeReplyIdeas) && !source.outgoing && !!source.text.trim();
     const quick: NonNullable<GlassesApp["quick"]> = {
       source,
       choices: [
@@ -1053,15 +1057,22 @@ export class GlassesApp {
         ...fallback.filter((choice) => choice.text !== this.draft),
       ],
       index: 0,
+      ...(requestIdeas && this.judgeReplyIdeas ? { judgeAI: "waiting" as const } : {}),
     };
     this.quick = quick;
     this.drawQuickReply(true);
-    if (!this.replyIdeasEnabled || this.publicPreview || source.outgoing || !source.text.trim()) return;
+    if (!requestIdeas) return;
+    const settleJudgeIdeas = (ready: boolean) => {
+      if (!this.judgeReplyIdeas || this.mode !== "quick" || this.quick !== quick) return;
+      quick.judgeAI = ready ? "ready" : undefined;
+      this.drawQuickReply(false);
+    };
     void this.api("/glasses/chats/" + encodeURIComponent(source.chatId) + "/reply-ideas", {
       messageId: source.id,
       revision: source.revision,
     }).then((result) => {
-      if (this.mode !== "quick" || this.quick !== quick || !Array.isArray(result?.replies)) return;
+      if (this.mode !== "quick" || this.quick !== quick) return;
+      if (!Array.isArray(result?.replies)) return settleJudgeIdeas(false);
       const seen = new Set(quick.choices.map(choice => choice.text));
       const ideas: typeof quick.choices = [];
       for (const text of result.replies.slice(0, 3)) {
@@ -1069,10 +1080,11 @@ export class GlassesApp {
         seen.add(text);
         ideas.push({ text, ai: true });
       }
-      // Make AI a swipe away without redrawing, replacing the current choice,
-      // or staging a new send behind the wearer's back.
+      // Make AI a swipe away without replacing the current choice or staging
+      // a send. Only the draft-only judge display redraws to announce it.
       quick.choices.splice(quick.index + 1, 0, ...ideas);
-    }).catch(() => { /* Built-in ideas are already available. */ });
+      settleJudgeIdeas(ideas.length > 0);
+    }).catch(() => settleJudgeIdeas(false)); // Built-in ideas are already available.
   }
   /**
    * Review screen with ideas (S3): one screen, one deliberate confirm.
@@ -1087,13 +1099,13 @@ export class GlassesApp {
     this.mode = "quick";
     this.menu = undefined;
     this.reply = quick.source;
-    this.stageAction(this.quickReplyAction(quick.source, choice.text), quick.source.revision);
+    if (!this.publicPreview) this.stageAction(this.quickReplyAction(quick.source, choice.text), quick.source.revision);
     if (arm) this.actionGuardUntil = this.now() + 1000;
     this.emit({
       title: (this.publicPreview ? "Draft · " : "Send · ") + this.chat!.title,
       icon: "send",
       badge:
-        (choice.ai ? "AI " : "") +
+        (choice.ai ? "AI " : quick.judgeAI === "waiting" ? "AI … · " : quick.judgeAI === "ready" ? "AI ready · " : "") +
         (quick.index + 1) +
         " / " +
         quick.choices.length,

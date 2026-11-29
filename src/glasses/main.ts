@@ -22,9 +22,10 @@ import {
 } from "./session.js";
 import "./style.css";
 const host = document.getElementById("app")!;
+const judgePackage = import.meta.env.VITE_JUDGE_PACKAGE === "true";
 host.innerHTML = `<main>
   <header><span class="brand">FIELDLINE</span><span>Telegram for your glasses</span></header>
-  <section class="intro"><p class="eyebrow">YOUR CONVERSATIONS. HEADS UP.</p><h1>Telegram lives here.</h1><p>Browse, read, write and respond using your G2 or R1 controls. This screen mirrors the glasses and can also control the preview.</p></section>
+  ${judgePackage ? '<section class="intro"><h1>Synthetic judge preview</h1><p>Open Maya and tap her message. Swipe once AI is ready. Only fixed fictional messages go to the model; nothing can be sent.</p></section>' : '<section class="intro"><p class="eyebrow">YOUR CONVERSATIONS. HEADS UP.</p><h1>Telegram lives here.</h1><p>Browse, read, write and respond using your G2 or R1 controls. This screen mirrors the glasses and can also control the preview.</p></section>'}
   <section class="display" aria-label="Glasses display mirror"><div class="display-head"><img id="screen-icon" alt="" width="26" height="26"><h2 id="title"></h2><span id="badge"></span></div><div class="screen-content"><p id="context" hidden></p><pre id="body"></pre><ol id="transcript" class="transcript" aria-label="Visible messages" role="list" hidden></ol><div id="split" hidden><div id="rows"></div><div class="screen-preview"><strong id="preview-title"></strong><pre id="preview-detail"></pre></div></div></div><p id="footer"></p></section>
   <p id="status" role="status">Connecting…</p>
   <nav aria-label="Display controls"><button data-input="up" aria-label="Swipe up">↑<small>Previous</small></button><button data-input="tap">●<small>Tap / open</small></button><button data-input="down" aria-label="Swipe down">↓<small>Next</small></button><button data-input="back">↩<small>Double / back</small></button></nav>
@@ -47,7 +48,7 @@ host.innerHTML = `<main>
     <p id="draft-status"></p>
     <div class="compose-actions"><button type="button" id="draft-review">Review</button><button type="button" id="draft-back">Back to chat</button></div>
   </section>
-  <details><summary>Account setup & server</summary><p>The backend holds your personal Telegram session. Run <code>npm run personal:login</code> on your server, then approve the pairing code shown in your glasses with <code>npm run personal:approve -- CODE</code>. Never paste Telegram login codes into this page.</p><p>Dictation needs a configured speech-to-text service. Quick replies are available without it.</p><a href="personal.html">Open optional companion workspace</a></details>
+  ${judgePackage ? '' : '<details><summary>Account setup & server</summary><p>The backend holds your personal Telegram session. Run <code>npm run personal:login</code> on your server, then approve the pairing code shown in your glasses with <code>npm run personal:approve</code>. Never paste Telegram login codes into this page.</p><p>Dictation needs a configured speech-to-text service. Quick replies are available without it.</p><a href="personal.html">Open optional companion workspace</a></details>'}
 </main>`;
 const el = (id: string) => document.getElementById(id)!;
 const apiBase = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
