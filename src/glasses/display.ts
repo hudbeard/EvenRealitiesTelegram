@@ -11,9 +11,9 @@ import {
   TextContainerUpgrade,
   type EvenAppBridge,
 } from "@evenrealities/even_hub_sdk";
+import { getTextWidth } from "@evenrealities/pretext";
 import type { Frame } from "./controller.js";
 import { clampLines, fitLine, fitWithSuffix } from "./text.js";
-import { transcriptLineCount } from "./transcript.js";
 
 function text(
   id: number,
@@ -46,7 +46,8 @@ export function page(frame: Frame) {
   const badge = displayBadge(frame);
   const badgeWidth = frame.split?.summary ? 180 : 106;
   const badgeX = 565 - badgeWidth;
-  const titleWidth = badge ? badgeX - 54 : 518;
+  const titleX = transcript ? 12 : 46;
+  const titleWidth = (badge ? badgeX - 8 : 564) - titleX;
   const [primary, hints] = displayFooter(frame);
   const actionWidth = transcript ? 140 : 211;
   const hintsX = 12 + actionWidth + 1;
@@ -57,7 +58,7 @@ export function page(frame: Frame) {
     text(
       1,
       "title",
-      46,
+      titleX,
       10,
       titleWidth,
       34,
@@ -113,21 +114,34 @@ export function page(frame: Frame) {
       }),
     ];
   } else if (transcript) {
-    // Seven firmware lines at 27 px, above the isolated footer at y=253.
+    // Seven 27px firmware lines plus three bubble edges and two gaps fit
+    // above the isolated footer at y=253. The outside gutters hold focus.
     const lineHeight = 27;
-    const start = 47;
-    let top = start;
-    let cursor = "";
+    const paddingLength = 1;
+    const borderWidth = 1;
+    const inset = paddingLength + borderWidth;
+    let top = 45;
+    let focus: TextContainerProperty | undefined;
     transcript.forEach((row, index) => {
-      const height = row.lines.length * lineHeight;
+      const height = row.lines.length * lineHeight + inset * 2;
+      // SDK padding is uniform; add one invisible glyph for horizontal breathing
+      // room without paying for extra padding on every vertical line budget.
+      const padded = row.lines.map((line) => "\u00a0" + line);
+      const width = Math.ceil(Math.max(...padded.map(getTextWidth))) + inset * 2 + 6;
       textObject.push(
-        text(12 + index, `transcript${index}`, 36, top, 528, height,
-          row.lines.join("\n"), row.focused ? 4 : 2),
+        text(
+          12 + index, `transcript${index}`, row.outgoing ? 546 - width : 36,
+          top, width, height, padded.join("\n"), row.focused ? 4 : 3,
+          { paddingLength, borderWidth, borderRadius: 8, borderColor: row.outgoing ? 3 : 2 },
+        ),
       );
-      if (row.focused) cursor = "\n".repeat((top - start) / lineHeight) + "▶";
-      top += height;
+      if (row.focused) {
+        focus = text(15, "focus", row.outgoing ? 550 : 12, top + inset, 24,
+          lineHeight, row.outgoing ? "◀" : "▶", 4);
+      }
+      top += height + 2;
     });
-    textObject.push(text(15, "focus", 12, start, 24, transcriptLineCount * lineHeight, cursor, 4));
+    if (focus) textObject.push(focus);
   } else if (frame.split) {
     const split = frame.split;
     const rail = split.rows.map((label, index) =>
@@ -171,7 +185,9 @@ export function page(frame: Frame) {
       }),
     );
   }
-  const imageObject = [
+  // The chat title already identifies the view. Skipping an icon here also
+  // keeps a focus move to one display command rather than rebuild + image upload.
+  const imageObject = transcript ? [] : [
     new ImageContainerProperty({
       containerID: 4,
       containerName: "sectionIcon",
@@ -248,6 +264,7 @@ export class GlassesDisplay {
       JSON.stringify([
         value.textObject.map(({ content, textColor, ...box }) => box),
         value.listObject,
+        value.imageObject,
         value.menuObject,
       ]);
     const rebuild = !previous || signature(previous) !== signature(layout);
@@ -278,7 +295,7 @@ export class GlassesDisplay {
     const updateIcon = rebuild || this.shown?.icon !== frame.icon;
     this.previous = layout;
     this.shown = frame;
-    if (updateIcon) await this.showIcon(frame.icon);
+    if (updateIcon && layout.imageObject.length) await this.showIcon(frame.icon);
   }
 
   private async showIcon(name: string) {

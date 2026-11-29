@@ -25,7 +25,7 @@ const host = document.getElementById("app")!;
 host.innerHTML = `<main>
   <header><span class="brand">FIELDLINE</span><span>Telegram for your glasses</span></header>
   <section class="intro"><p class="eyebrow">YOUR CONVERSATIONS. HEADS UP.</p><h1>Telegram lives here.</h1><p>Browse, read, write and respond using your G2 or R1 controls. This screen mirrors the glasses and can also control the preview.</p></section>
-  <section class="display" aria-label="Glasses display mirror"><div class="display-head"><img id="screen-icon" alt="" width="26" height="26"><h2 id="title"></h2><span id="badge"></span></div><div class="screen-content"><p id="context" hidden></p><pre id="body"></pre><div id="split" hidden><div id="rows"></div><div class="screen-preview"><strong id="preview-title"></strong><pre id="preview-detail"></pre></div></div></div><p id="footer"></p></section>
+  <section class="display" aria-label="Glasses display mirror"><div class="display-head"><img id="screen-icon" alt="" width="26" height="26"><h2 id="title"></h2><span id="badge"></span></div><div class="screen-content"><p id="context" hidden></p><pre id="body"></pre><ol id="transcript" class="transcript" aria-label="Visible messages" role="list" hidden></ol><div id="split" hidden><div id="rows"></div><div class="screen-preview"><strong id="preview-title"></strong><pre id="preview-detail"></pre></div></div></div><p id="footer"></p></section>
   <p id="status" role="status">Connecting…</p>
   <nav aria-label="Display controls"><button data-input="up" aria-label="Swipe up">↑<small>Previous</small></button><button data-input="tap">●<small>Tap / open</small></button><button data-input="down" aria-label="Swipe down">↓<small>Next</small></button><button data-input="back">↩<small>Double / back</small></button></nav>
   <p class="hint">Swipe to select · Tap to open · Double tap to go back</p>
@@ -113,6 +113,7 @@ function render(frame: Frame) {
   el("title").textContent = frame.title;
   const head = el("title").parentElement!;
   head.classList.toggle("transcript-head", !!frame.transcript);
+  head.parentElement!.classList.toggle("chat-display", !!frame.transcript);
   let state = head.querySelector(".thread-state");
   if (!state) {
     state = document.createElement("span");
@@ -123,26 +124,26 @@ function render(frame: Frame) {
   el("badge").textContent = displayBadge(frame);
   el("context").textContent = frame.context ?? "";
   el("context").hidden = !!frame.transcript || !frame.context;
-  el("body").hidden = !!frame.split;
-  el("body").textContent = frame.body;
+  el("body").hidden = !!frame.split || !!frame.transcript;
+  el("body").textContent = frame.transcript ? "" : frame.body;
   el("body").classList.toggle("review", frame.icon === "send" || !!frame.compose);
-  el("body").classList.toggle("transcript", !!frame.transcript);
-  if (frame.transcript) {
-    el("body").replaceChildren(...frame.transcript.map(({ lines, focused }) => {
-      const row = document.createElement("span");
-      row.classList.toggle("focused", focused);
+  const transcript = el("transcript");
+  transcript.hidden = !frame.transcript;
+  transcript.replaceChildren(
+    ...(frame.transcript ?? []).map(({ preview, focused, outgoing, sender }) => {
+      const row = document.createElement("li");
+      row.className = `bubble ${outgoing ? "outgoing" : "incoming"}`;
       if (focused) {
-        const arrow = document.createElement("span");
-        arrow.className = "transcript-cursor";
-        arrow.setAttribute("aria-hidden", "true");
-        arrow.textContent = "▶";
-        row.append(arrow);
+        row.classList.add("focused");
         row.setAttribute("aria-current", "true");
       }
-      row.append(lines.join("\n"));
+      const label = document.createElement("strong");
+      label.className = "bubble-sender";
+      label.textContent = sender + ":";
+      row.append(label, preview.slice(label.textContent.length));
       return row;
-    }));
-  }
+    }),
+  );
   el("split").hidden = !frame.split;
   if (frame.split) {
     const split = frame.split;
