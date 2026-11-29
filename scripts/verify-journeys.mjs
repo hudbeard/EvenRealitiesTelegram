@@ -154,6 +154,14 @@ async function check(label, args, settings = {}) {
 }
 
 async function verify() {
+  await check(
+    "Companion setup and browser-only sample",
+    ["tests/companion-setup-chromium.mjs"],
+    {
+      FIELDLINE_QA_ROOT: scratch,
+      FIELDLINE_SCREENSHOTS: artifacts,
+    },
+  );
   await app("public", "--public-demo", {}, async (_, upstreamPort) => {
     const chosen = await port();
     const publicOrigin = `http://127.0.0.1:${chosen}`;
@@ -192,7 +200,24 @@ async function verify() {
     ),
   );
   await app("client-states", "--demo", {}, (origin) =>
-    check("Mobile loading, recovery, and asynchronous AI states", ["tests/client-polish-browser.mjs", origin]),
+    check("Mobile loading, recovery, and asynchronous AI states", [
+      "tests/client-polish-browser.mjs",
+      origin,
+    ]),
+  );
+  await app("companion-visual", "--demo", {}, (origin) =>
+    check("Companion visual evidence on phone and desktop", [
+      "tests/companion-visual.mjs",
+      origin,
+      join(artifacts, "companion"),
+    ]),
+  );
+  await app("companion-reaction", "--demo", {}, (origin) =>
+    check("Companion reaction confirmation and glyph readback", [
+      "tests/companion-reaction-chromium.mjs",
+      origin,
+      join(artifacts, "companion"),
+    ]),
   );
   await app("lens", "--demo", ai, async (origin) => {
     const automationPort = String(await port());

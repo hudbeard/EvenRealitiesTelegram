@@ -20,6 +20,8 @@ export type Message = {
   replyTo?: number;
   editedAt?: number;
   media?: string;
+  /** The current account's latest standard emoji reaction, not a count. */
+  myReaction?: string;
 };
 export type Sponsored = {
   id: string;

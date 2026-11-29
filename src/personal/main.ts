@@ -15,7 +15,9 @@ import type {
   Sponsored,
 } from "../../server/personal/types.js";
 import "./workspace.css";
+import "./companion.css";
 import { shell } from "./shell.js";
+import { bindSampleWorkspace } from "./sample-workspace.js";
 import { icon, symbol, buttonLabel, type IconName } from "./icons.js";
 type Source = Message & { revision: string };
 type Stage =
@@ -23,7 +25,18 @@ type Stage =
 const root = document.getElementById("app")!;
 root.innerHTML = shell();
 const el = (id: string) => document.getElementById(id)!;
+const composerReact = document.createElement("button");
+composerReact.type = "button";
+composerReact.className = "button-secondary composer-react-button";
+composerReact.hidden = true;
+buttonLabel(composerReact, "thumb", "React");
+el("reply-context").after(composerReact);
+bindSampleWorkspace(el);
 const apiBase = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
+const sessionKey = "fieldline.personal.session";
+let setup: "checking" | "offline" | "unlinked" | "pair" | "demo" = "checking";
+let workspaceReady = false,
+  pairing = false;
 let refreshFailed = false,
   refreshing = false;
 let uiView: "catchup" | "chats" | "display" = "catchup",
@@ -32,7 +45,7 @@ let uiView: "catchup" | "chats" | "display" = "catchup",
 const chatDrafts = new Map<string, string>();
 let selectionDraft = new Set<string>();
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
-let token = localStorage.getItem("fieldline.personal.session") ?? "",
+let token = localStorage.getItem(sessionKey) ?? "",
   synthetic = false,
   pairId = "",
   pairCode = "",
@@ -348,10 +361,10 @@ function drawCards() {
 }
 function syncUI() {
   document.body.dataset.view = uiView;
-  document.body.dataset.paired = String(!!token);
+  document.body.dataset.paired = String(workspaceReady);
   document.body.dataset.chatOpen = String(!!activeChat && !managingChats);
-  el("hero").hidden = !!token;
-  el("workspace").hidden = !token;
+  el("hero").hidden = workspaceReady;
+  el("workspace").hidden = !workspaceReady;
   el("catchup-panel").hidden = uiView !== "catchup";
   el("conversation-panel").hidden = uiView !== "chats";
   el("conversation-empty").hidden = !!activeChat;
@@ -361,7 +374,7 @@ function syncUI() {
     b.classList.toggle("active", on);
     if (on) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
-    b.disabled = !token;
+    b.disabled = !workspaceReady;
   });
   document
     .querySelectorAll<HTMLElement>("[data-card-index]")
@@ -458,6 +471,8 @@ function syncUI() {
     active?.text ?? "Select a source above to start.";
   (el("review-reply") as HTMLButtonElement).disabled =
     !active || !draftField.value.trim() || busy;
+  composerReact.hidden = !active || active.chatId !== activeChat?.id;
+  composerReact.disabled = busy || captureState !== "idle";
   (el("voice-reply") as HTMLButtonElement).disabled =
     !active || !voiceEnabled || !ready || captureState === "transcribing";
   buttonLabel(
@@ -545,26 +560,31 @@ function note(s: string) {
   }
 }
 async function api(path: string, body?: unknown) {
+  const setupRequest =
+    path === "/health" || path === "/pair" || path.startsWith("/pair/");
   const r = await fetch(apiBase + "/api" + path, {
     credentials: "omit",
     redirect: "error",
     method: body === undefined ? "GET" : "POST",
     headers: {
       ...(body === undefined ? {} : { "content-type": "application/json" }),
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(!setupRequest && token ? { authorization: `Bearer ${token}` } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(path === "/health" ? 5000 : 20000),
   });
   const d = await r.json();
   if (!r.ok) {
-    if (r.status === 401) {
+    if (r.status === 401 && !setupRequest) {
       token = "";
-      localStorage.removeItem("fieldline.personal.session");
-      el("workspace").hidden = true;
-      el("pair-panel").hidden = false;
+      localStorage.removeItem(sessionKey);
+      workspaceReady = false;
       active = null;
       cards = [];
+      activeChat = null;
+      chatDrafts.clear();
+      stage = "brief";
+      uiView = "catchup";
       render();
     }
     throw new Error(d.error ?? "Request failed");
@@ -615,16 +635,18 @@ function screen() {
           ? "Release when finished"
           : "Your reply still needs confirmation",
     };
-  if (!token)
+  if (!workspaceReady)
     return {
       title: tag + "FIELDLINE / CONNECT",
       body: pairCode
         ? `PAIR YOUR DISPLAY\n\n${pairCode}\n\nApprove on your local terminal.\nCode expires in five minutes.`
-        : "WHAT CHANGED?\n\nConnect your own Telegram account.\nChoose chats on your phone.\nReplies wait for your confirmation.",
+        : "Open the phone companion to see your next setup step.",
       footer:
-        synthetic && pairCode
-          ? "Tap to approve DEMO pairing"
-          : "Tap to create pairing code",
+        setup === "demo"
+          ? "Tap to try synthetic demo"
+          : setup === "pair" && !pairCode
+            ? "Tap to create pairing code"
+            : "See the phone companion",
     };
   if (stage === "brief") {
     if (refreshFailed)
@@ -725,16 +747,90 @@ function render() {
       })
       .catch(() => note("Display update unavailable."));
 }
-async function pair() {
-  const p = await api("/pair", {});
-  pairId = p.id;
-  pairCode = p.code;
-  el("pair-code").textContent = pairCode;
-  el("pair-instructions").textContent = synthetic
-    ? "Synthetic demo: approve here or tap on the glasses."
-    : `In your local terminal run: npm run personal:approve -- ${pairCode}`;
+function showSetup() {
+  el("setup-loading").hidden = setup !== "checking";
+  el("demo-setup").hidden = setup !== "demo";
+  el("private-setup").hidden = setup !== "pair";
+  el("unlinked-setup").hidden = setup !== "unlinked";
+  el("unavailable-setup").hidden = setup !== "offline";
+  el("check-setup").hidden = setup !== "unlinked" && setup !== "offline";
+  el("setup-privacy").hidden = setup === "checking" || setup === "demo";
+  el("sample-entry").hidden = setup === "checking" || setup === "demo";
+  el("mode").textContent = {
+    checking: "Connecting",
+    offline: "Server unavailable",
+    unlinked: "Setup required",
+    pair: "Private server",
+    demo: "Synthetic demo",
+  }[setup];
   render();
-  void pollPair();
+}
+async function checkSetup() {
+  setup = "checking";
+  showSetup();
+  try {
+    const health = await api("/health");
+    if (health.ok !== true || typeof health.synthetic !== "boolean")
+      throw new Error("Invalid server health response");
+    synthetic = health.synthetic;
+    const linked = health.telegramSignedIn === true;
+    voiceEnabled = (synthetic || linked) && health.voiceEnabled === true;
+    setup = synthetic ? "demo" : linked ? "pair" : "unlinked";
+    if (token && setup !== "unlinked") {
+      try {
+        await refresh();
+      } catch (error) {
+        if (token) throw error;
+        // A rejected display token is not a server outage. Show the next setup step.
+      }
+    }
+  } catch {
+    if (!workspaceReady) setup = "offline";
+  }
+  showSetup();
+}
+function showPairChallenge(status = "") {
+  el("pair-challenge").hidden = !pairCode || synthetic;
+  el("pair-code").textContent = pairCode;
+  el("pair-command").textContent = pairCode
+    ? `npm run personal:approve -- ${pairCode}`
+    : "";
+  el("pair-instructions").textContent = pairCode
+    ? "On your private server, compare this code and run the command below."
+    : "Telegram is linked on your server. Generate a one-time code, then approve it from your private server.";
+  el("pair-status").textContent = status;
+  (el("pair") as HTMLButtonElement).disabled = pairing || !!pairId;
+  (el("demo-approve") as HTMLButtonElement).disabled = pairing;
+  buttonLabel(
+    el("pair"),
+    "link",
+    pairCode ? "Waiting for approval" : "Generate pairing code",
+  );
+  render();
+}
+async function pair() {
+  if (pairing || pairId || workspaceReady || (setup !== "pair" && setup !== "demo")) return;
+  pairing = true;
+  showPairChallenge();
+  try {
+    const p = await api("/pair", {});
+    pairId = p.id;
+    pairCode = p.code;
+    if (synthetic) {
+      const result = await api("/pair/approve", { code: pairCode });
+      if (!result.approved)
+        throw new Error("Could not start the synthetic demo. Try again.");
+    } else {
+      showPairChallenge("Waiting for approval. The code expires in five minutes.");
+    }
+    await pollPair();
+  } catch (error) {
+    pairId = pairCode = "";
+    note((error as Error).message);
+  } finally {
+    pairing = false;
+    showPairChallenge(el("pair-status").textContent ?? "");
+  }
 }
 async function pollPair() {
   clearTimeout(pairTimer);
@@ -745,14 +841,20 @@ async function pollPair() {
       token = r.token;
       pairId = "";
       pairCode = "";
-      localStorage.setItem("fieldline.personal.session", token);
+      localStorage.setItem(sessionKey, token);
+      showPairChallenge();
       await refresh();
       return;
     }
     pairTimer = setTimeout(pollPair, 1500);
   } catch (e) {
-    note((e as Error).message);
-    pairId = "";
+    pairId = pairCode = "";
+    if (synthetic) note((e as Error).message);
+    if (token && !workspaceReady) {
+      setup = "offline";
+      showSetup();
+    }
+    showPairChallenge((e as Error).message);
   }
 }
 async function refresh() {
@@ -763,8 +865,7 @@ async function refresh() {
     const d = await api("/dialogs");
     chats = d.chats;
     watched = d.watched;
-    el("pair-panel").hidden = true;
-    el("workspace").hidden = false;
+    workspaceReady = true;
     el("status").textContent = synthetic ? "Demo account" : "Account paired";
     const brief = await api("/brief");
     cards = brief.cards;
@@ -784,6 +885,15 @@ async function refresh() {
     syncUI();
   }
 }
+function showMessageReaction(row: HTMLElement, reaction: string) {
+  const badge = text("span", reaction, "message-reaction");
+  badge.setAttribute("aria-hidden", "true");
+  const label = row.dataset.openLabel;
+  row.setAttribute("aria-label", `${label}. You reacted with ${reaction}`);
+  row.querySelector(".message-reaction")?.remove();
+  row.querySelector("small")!.append(badge);
+}
+
 async function openChat(chat: Chat, search = "") {
   const ownsBusy = !busy;
   if (ownsBusy) {
@@ -892,10 +1002,9 @@ async function openChat(chat: Chat, search = "") {
       const b = document.createElement("button");
       b.className = "message " + (m.outgoing ? "outgoing" : "");
       b.dataset.messageId = String(m.id);
-      b.setAttribute(
-        "aria-label",
-        `Open message from ${m.sender}${valid ? " at " + date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : ""}`,
-      );
+      b.dataset.chatId = m.chatId;
+      b.dataset.openLabel = `Open message from ${m.sender}${valid ? " at " + date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : ""}`;
+      b.setAttribute("aria-label", b.dataset.openLabel);
       const sender = text("span", "", "sender-row");
       sender.append(
         text("strong", m.sender),
@@ -926,6 +1035,7 @@ async function openChat(chat: Chat, search = "") {
         ),
         metadata,
       );
+      if (m.myReaction) showMessageReaction(b, m.myReaction);
       b.onclick = () => safe(() => openSource(chat.id, m.id));
       el("messages").append(b);
     }
@@ -992,16 +1102,11 @@ async function action(
   input: "tap" | "up" | "down" | "back",
   reviewedOnPhone = false,
 ) {
-  if (busy || !running) return;
+  if (busy || !running || (el("sample-dialog") as HTMLDialogElement).open) return;
   busy = true;
   try {
-    if (!token) {
-      if (input === "tap") {
-        if (synthetic && pairCode) {
-          await api("/pair/approve", { code: pairCode });
-          await pollPair();
-        } else await pair();
-      }
+    if (!workspaceReady) {
+      if (input === "tap") await pair();
       return;
     }
     if (input === "back") {
@@ -1098,36 +1203,45 @@ async function action(
         return;
       }
       syncUI();
+      const confirmed = pending!;
       const r = await api("/action", {
         operationId,
-        action: pending,
+        action: confirmed,
         revision: active!.revision,
         confirmed: true,
       });
       outcome =
         r.status === "sent"
-          ? `${synthetic ? "SYNTHETIC DEMO RECEIPT" : "TELEGRAM CONFIRMED"}\n\n${pending!.kind === "reply" ? "Reply sent as you." : pending!.kind === "save" ? "Forwarded to your Saved Messages." : "Reaction applied."}${r.result?.messageId ? "\nMessage #" + r.result.messageId : ""}`
+          ? `${synthetic ? "SYNTHETIC DEMO RECEIPT" : "TELEGRAM CONFIRMED"}\n\n${confirmed.kind === "reply" ? "Reply sent as you." : confirmed.kind === "save" ? "Forwarded to your Saved Messages." : "Reaction applied."}${r.result?.messageId ? "\nMessage #" + r.result.messageId : ""}`
           : "Delivery uncertain.\nCheck Telegram before taking another action.\nNo automatic retry.";
       stage = "outcome";
       note(
         r.status === "sent"
           ? synthetic
             ? "Demo " +
-              (pending!.kind === "reply"
+              (confirmed.kind === "reply"
                 ? "reply"
-                : pending!.kind === "react"
+                : confirmed.kind === "react"
                   ? "reaction"
                   : "save") +
               " confirmed. No Telegram message was sent."
-            : pending!.kind === "reply"
+            : confirmed.kind === "reply"
               ? "Your reply was sent."
-              : pending!.kind === "save"
+              : confirmed.kind === "save"
                 ? "Message saved to Saved Messages."
                 : "Reaction confirmed."
           : "Delivery could not be verified. Check Telegram before taking another action.",
       );
-      console.log("PERSONAL_OUTCOME", r.status, pending!.kind);
-      if (r.status === "sent" && activeChat) {
+      console.log("PERSONAL_OUTCOME", r.status, confirmed.kind);
+      if (r.status === "sent" && confirmed.kind === "react") {
+        if (activeChat?.id === confirmed.chatId && confirmed.reaction) {
+          const row = el("messages").querySelector<HTMLElement>(
+            `[data-message-id="${confirmed.messageId}"]`,
+          );
+          if (row?.dataset.chatId === confirmed.chatId)
+            showMessageReaction(row, confirmed.reaction);
+        }
+      } else if (r.status === "sent" && activeChat) {
         try {
           await openChat(activeChat);
         } catch {
@@ -1150,11 +1264,12 @@ function safe(f: () => Promise<unknown>) {
   void f().catch((e) => note((e as Error).message));
 }
 el("pair").onclick = () => safe(pair);
-el("demo-approve").onclick = () =>
+el("demo-approve").onclick = () => safe(pair);
+el("check-setup").onclick = () =>
   safe(async () => {
-    if (!pairCode) await pair();
-    await api("/pair/approve", { code: pairCode });
-    await pollPair();
+    await checkSetup();
+    if (workspaceReady) return;
+    el(setup === "pair" ? "pair" : setup === "demo" ? "demo-approve" : "check-setup").focus();
   });
 for (const i of ["up", "tap", "down", "back"] as const)
   el(i).onclick = () => safe(() => action(i));
@@ -1188,11 +1303,10 @@ el("disconnect").onclick = () =>
   safe(async () => {
     await api("/logout", {});
     token = "";
-    localStorage.removeItem("fieldline.personal.session");
+    localStorage.removeItem(sessionKey);
     cards = [];
     active = null;
-    el("workspace").hidden = true;
-    el("pair-panel").hidden = false;
+    workspaceReady = false;
     activeChat = null;
     outcome = "";
     chatDrafts.clear();
@@ -1270,6 +1384,7 @@ async function reviewChosen(choiceIndex: number) {
 }
 el("review-reply").onclick = () => safe(() => reviewChosen(0));
 el("react").onclick = () => safe(() => reviewChosen(1));
+composerReact.onclick = () => safe(() => reviewChosen(1));
 el("save-message").onclick = () => safe(() => reviewChosen(2));
 el("review-confirm").onclick = () => safe(() => action("tap", true));
 for (const id of ["review-cancel", "review-close"])
@@ -1302,23 +1417,7 @@ el("voice-reply").onkeyup = (e) => {
     safe(() => finishVoice());
   }
 };
-render();
-try {
-  const health = await api("/health");
-  synthetic = health.synthetic;
-  voiceEnabled = health.voiceEnabled;
-  el("mode").textContent = synthetic
-    ? "Demo · synthetic data"
-    : "Personal Telegram account";
-  el("setup-loading").hidden = true;
-  el("demo-setup").hidden = !synthetic;
-  el("private-setup").hidden = synthetic;
-  if (token) await refresh();
-  render();
-} catch (e) {
-  el("setup-loading").textContent = "Could not connect to Fieldline. Reload to try again.";
-  note((e as Error).message);
-}
+await checkSetup();
 void (async () => {
   try {
     bridge = await waitForEvenAppBridge();
@@ -1380,7 +1479,8 @@ void (async () => {
       }
       if (t.includes(OsEventTypeList.FOREGROUND_ENTER_EVENT)) {
         running = true;
-        if (token) safe(refresh);
+        if (workspaceReady) safe(refresh);
+        else if (pairId) safe(pollPair);
         render();
         return;
       }
@@ -1409,5 +1509,5 @@ void (async () => {
   }
 })();
 setInterval(() => {
-  if (running && token && stage === "brief" && !busy) safe(refresh);
+  if (running && workspaceReady && stage === "brief" && !busy) safe(refresh);
 }, 20000);

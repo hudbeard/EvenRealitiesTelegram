@@ -14,6 +14,8 @@ node scripts/verify-journeys.mjs
 
 `verify-journeys.mjs` starts disposable local backends, an allowlisted public-demo ingress on loopback, a fresh Chromium context, and the official Even Hub simulator. It checks both onboarding paths, pairing, message focus, draft preservation, and confirmed synthetic delivery. It removes the synthetic state when it exits. Screenshots stay in `artifacts/`; set `FIELDLINE_QA_ARTIFACTS` to direct them elsewhere.
 
+To run only the companion onboarding check after both builds, use `node tests/companion-setup-chromium.mjs`. It checks the signed-out, linked (fixture only), and unreachable private-server views, tests the sample workspace at desktop and phone widths without API calls, and verifies opt-in to the full local synthetic demo. Set `FIELDLINE_SCREENSHOTS` to an existing directory to save screenshots.
+
 ## Add real speech and AI inference
 
 The default run checks built-in replies. To exercise server-generated suggestions, start a [local Qwen server](standalone.md#reply-ideas). For speech, use whisper.cpp, the Tiny English model, and the [public-domain PCM fixture](../deploy/preview/DICTATION.md).
