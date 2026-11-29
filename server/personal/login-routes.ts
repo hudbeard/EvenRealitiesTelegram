@@ -28,13 +28,11 @@ export function loginRoutes(
     startLimit?: number;
     /** Code and password submits per minute per IP (default 20). */
     submitLimit?: number;
-    /** @deprecated Use pollLimit. Accepted as an alias so older tests keep working. */
-    limit?: number;
   } = {},
 ) {
   const router = express.Router();
   const polls = rateLimit({
-    limit: options.pollLimit ?? options.limit ?? 600,
+    limit: options.pollLimit ?? 600,
     windowMs: 60_000,
     now: options.now,
   });

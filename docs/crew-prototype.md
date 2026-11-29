@@ -1,4 +1,4 @@
-> Historical bot prototype documentation. The primary app is now the standalone glasses client documented in [README](../README.md).
+> Historical bot prototype documentation. The commands and environment variables below describe the old prototype and are not supported by the current package. Use [the current setup](../README.md) for the standalone glasses app.
 
 # Fieldline
 

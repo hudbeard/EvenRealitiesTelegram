@@ -28,9 +28,15 @@ The server requires an explicit mode. Use `npm run personal:demo` for local synt
 
 Telegram QR sign-in is opt-in on a separate loopback-only owner listener and requires owner authentication. No login or approval credentials are accepted by the live display listener. Display pairing starts with `POST /api/pair` and polls `POST /api/pair/status` with the secret verifier in the request body. All account endpoints require a display bearer token. Chat access is resolved against the owner's dialogs or own self-chat; arbitrary peer strings are rejected. New message sends use messageId:0 and account scope. Replies, reactions and saves bind to the reviewed source digest. The durable SQLite operation ledger binds an ID to its payload and claims it once before dispatch. Uncertain results cannot automatically dispatch again with that operation ID.
 
+## Storage and retention
+
+- Run at most one server process per private data directory. Back up or retire the SQLite database together with its WAL sidecars while the process is stopped; protect them like the Telegram session. Private state includes watched chat IDs, a catch-up checkpoint, display session hashes, and the action ledger. Public preview state is in memory only.
+- The action ledger keeps operation IDs, payload digests, status, receipt metadata and timestamps, not message or draft bodies. There is no automatic TTL for these records: dropping them allows an old confirmation ID to be treated as a new write. Reconcile an uncertain outcome in Telegram before making a new confirmation, and retire data with the account rather than deleting individual ledger rows on a live installation.
+- Old crew-prototype task tables, if present in an existing database, are not read, rewritten, or removed by the personal server. A new database does not create them.
+
 ## Speech
 
-Configure a Whisper-compatible multipart endpoint through STT_API_URL, STT_API_KEY and STT_MODEL. The server wraps G2 PCM in a WAV container; audio is not written to disk. Audio is transmitted to the configured provider. The returned transcript becomes a draft and still requires glasses review plus confirmation. Without speech configuration, use built-in or model-backed replies. Dictating a new message and voice search require speech setup. Live capture/transcription requires hardware/provider verification.
+Configure a Whisper-compatible multipart endpoint through `STT_API_URL`, `STT_API_KEY` and `STT_MODEL` in a private mode. The server wraps G2 PCM in a WAV container; Fieldline does not write audio to disk. The configured provider receives the audio and may have its own retention policy. Redirects are not followed. The returned transcript becomes a draft and still requires glasses review plus confirmation. Without speech configuration, use built-in or model-backed replies. Dictating a new message and voice search require speech setup. Live capture/transcription requires hardware/provider verification.
 
 ## Verified November 24
 

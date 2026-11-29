@@ -10,6 +10,7 @@ This folder contains the original bot-based crew coordination prototype. It has 
 - `server-index.ts` — Bot server entry (originally `server/index.ts`)
 - `server-app.ts` — Bot Express app (originally `server/app.ts`)
 - `server-telegram.ts` — Bot API integration (originally `server/telegram.ts`)
+- `store.ts` — Original bot task store (historical snapshot from `20731e2`; not part of current builds or supported for deployment)
 
 ## Why Archived
 

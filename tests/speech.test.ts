@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { pcmWave, transcribe } from "../server/personal/speech.js";
 test("G2 PCM is wrapped as 16kHz mono signed 16-bit WAV without changing samples", () => {
   const pcm = Buffer.from([1, 0, 255, 127]);
@@ -37,4 +39,28 @@ test("voice produces a draft only and rejects missing transcription instead of i
     ),
     /No usable transcript/,
   );
+});
+
+test("speech uploads never follow provider redirects", async (t) => {
+  let redirected = 0;
+  const server = createServer((req, res) => {
+    req.resume();
+    if (req.url === "/speech") res.writeHead(307, { Location: "/unconfigured" }).end();
+    else { redirected++; res.end(JSON.stringify({ text: "Unexpected draft" })); }
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  await assert.rejects(transcribe(Buffer.alloc(2), `http://127.0.0.1:${address.port}/speech`));
+  assert.equal(redirected, 0);
+});
+
+test("speech rejects oversized streamed responses before parsing a draft", async () => {
+  await assert.rejects(transcribe(Buffer.alloc(2), "http://127.0.0.1:1234/speech", undefined,
+    async () => new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(Buffer.alloc(64 * 1024, 32));
+      controller.enqueue(Buffer.from('{"text":"Unexpected draft"}'));
+      controller.close();
+    } }))), /Transcription response is too large/);
 });

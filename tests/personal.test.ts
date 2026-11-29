@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { Store } from "../server/store.js";
+import { Problem, Store } from "../server/store.js";
 import { PersonalService } from "../server/personal/service.js";
 import { DemoPersonal } from "../server/personal/demo.js";
 import { catchup } from "../server/personal/brief.js";
@@ -99,4 +99,26 @@ test("opening source can advance normal Telegram read state and a checkpoint cle
   service.checkpoint();
   assert.equal((await service.brief()).cards.length, 0);
   s.close();
+});
+test("revocation during source validation stops a confirmed write before dispatch", async (t) => {
+  const store = new Store(":memory:"), provider = new DemoPersonal();
+  t.after(() => store.close());
+  const service = new PersonalService(store, provider);
+  const message = (await service.accountHistory("demo:maya")).messages.at(-1)!;
+  const pairing = store.pair();
+  assert(store.approve(pairing.code));
+  const token = store.pairing(pairing.id).token!;
+  const history = provider.history.bind(provider);
+  provider.history = async (...args) => {
+    store.revoke(token);
+    return history(...args);
+  };
+  const id = randomUUID();
+  await assert.rejects(service.act(id, {
+    kind: "reply", chatId: message.chatId, messageId: message.id, text: "Synthetic draft",
+  }, message.revision, true, () => {
+    if (!store.authorize(token)) throw new Problem(401, "Pair the display first.");
+  }), { status: 401 });
+  assert.equal(provider.writes.length, 0);
+  assert.equal(store.db.prepare("SELECT id FROM personal_actions WHERE id=?").get(id), undefined);
 });

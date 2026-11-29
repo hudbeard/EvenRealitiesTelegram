@@ -8,25 +8,30 @@
 
 ## Temporary public demo (including a shared VPS)
 
-Run a fresh build from its own checkout/directory and as an unprivileged service user. Do not copy a live `.env`, database, session file, or owner key. Use a distinct DNS name and port; do not open or proxy any simulator or owner port.
+Run a fresh build from its own checkout/directory and as an unprivileged service user. Do not copy a live `.env`, database, session file, or owner key. Use a distinct DNS name and port; do not open or proxy any simulator or owner port. Start the backend, then the guard in a second process using the same build and port:
 
 ```sh
 npm ci
 npm run build
 npm run server:build
 PERSONAL_PORT=3003 npm start -- --public-demo
+# Separate process; use your actual public HTTPS origin.
+PERSONAL_PORT=3003 FIELDLINE_GUARD_PORT=13004 PERSONAL_ORIGIN=https://demo.example.org \
+  FIELDLINE_PAGE=dist/glasses.html node deploy/preview/ingress.mjs
 ```
 
-Reverse proxy **only** the above `127.0.0.1:3003` listener via a dedicated HTTPS origin. Health reports `mode: personal-demo` and `synthetic: true`; there are no Telegram login endpoints, no owner listener, and no external speech or AI integrations. Auto-pair is synthetic-only. The sample conversations are shared among visitors to this process and reset on restart; never type real messages or secrets into this demo. Rate-limit the public service at the proxy and take it down after the demo.
+Reverse proxy **only** the guard at `127.0.0.1:13004` via the dedicated HTTPS origin; the guard forwards to `127.0.0.1:3003` and enforces its own path allowlist and rate limits. Health reports `mode: personal-demo` and `synthetic: true`. Public pairing is synthetic-only. The conversations are read-only to all visitors, and pairing state stays in memory. The default has no owner listener, Telegram login, or external speech or AI integrations. [Local dictation](../deploy/preview/DICTATION.md) and the fixed-fictional-source judge reply ideas are separate opt-ins; leave both off for stock browse-only hosting. Never enter secrets in a public demo, and take it down after the demo.
 
-The Docker image defaults to the same public-demo mode. Bind the container port to host loopback (`-p 127.0.0.1:3003:3003`), omit `--env-file` and live data mounts, and terminate HTTPS at the VPS proxy. For an Even Hub package, point to the same HTTPS hostname:
+The Docker image is intended for the same public-demo backend. Bind the container port to host loopback (`-p 127.0.0.1:3003:3003`), omit `--env-file` and data mounts, use the guard on the host with `FIELDLINE_PAGE` from the same build, and terminate HTTPS at the proxy. The normal judge path is the HTTPS preview URL. To build a separate judge package pointed at that origin:
 
 ```sh
 npm ci --prefix .tooling
-FIELDLINE_BACKEND_URL=https://demo.example.org FIELDLINE_VOICE=false npm run pack
+FIELDLINE_PACKAGE_MODE=judge FIELDLINE_BACKEND_URL=https://demo.example.org FIELDLINE_VOICE=false npm run pack
 ```
 
-Use `npm run personal:demo` instead for local simulator development. Its optional speech/AI integrations are not appropriate for a credential-free public demo.
+`artifacts/fieldline-judge.ehpk` excludes the phone companion and does not redirect the WebView to the hosted preview. The temporary `f8ab621` launcher instead replaced the entire WebView document with the hosted preview to get a same-origin session; it is intentionally excluded from these packages, not a product navigation or CORS fix. Do not infer cross-origin package support on a phone from the hosted page or simulator. Check the installed WebView Origin and configure the ingress and app accordingly; if that origin is unknown or opaque, use the hosted demo directly.
+
+Use `npm run personal:demo` instead for local simulator development. Its optional speech/AI integrations are not appropriate for a credential-free public demo. For Vite development, add `http://127.0.0.1:5173` to `PERSONAL_ORIGIN` before starting the backend on port 3003; then open `/glasses.html` on the Vite server.
 
 ## Private single-owner live mode
 
