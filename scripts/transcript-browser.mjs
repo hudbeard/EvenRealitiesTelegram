@@ -90,9 +90,11 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: `${evidence}/browser-dm.png` });
-  await gesture("up");
+  const previous = page.getByRole("button", { name: "Swipe up" });
+  await previous.focus();
+  await previous.press("ArrowUp");
   assert.match(await focused.innerText(), /I will bring the glasses/);
-  await gesture("down");
+  await previous.press("ArrowDown");
   assert.match(await focused.innerText(), /Can you bring the prototype too\?/);
   await button("Reply draft").click();
   await title("Draft · Maya");
@@ -102,7 +104,10 @@ try {
   );
   const text = "I can bring it. This is a synthetic preview.";
   const draft = page.getByRole("textbox", { name: "Message draft" });
+  assert(await draft.evaluate((field) => document.activeElement === field), "Composer should focus the editor");
   await draft.fill(text);
+  await draft.press("ArrowUp");
+  assert.equal(await draft.inputValue(), text);
   await button("Review").click();
   await title("Send · Maya");
   assert.equal(await page.locator("#body").innerText(), text);
@@ -110,6 +115,7 @@ try {
   assert.deepEqual(writes, [], "An immediate confirmation cannot send");
   await gesture("back");
   await title("Draft · Maya");
+  assert(await draft.evaluate((field) => document.activeElement === field), "Returning to a draft restores editing focus");
   assert.equal(await draft.inputValue(), text);
   await button("Review").click();
   await title("Send · Maya");

@@ -14,6 +14,7 @@ export type Frame = {
   badge?: string;
   context?: string;
   compose?: boolean;
+  loading?: boolean;
   transcript?: TranscriptRow[];
   split?: { rows: string[]; index: number; heading: string; detail: string; summary?: string };
   native?: string[];
@@ -172,7 +173,7 @@ export class GlassesApp {
         source: Source;
         choices: { text: string; ai?: boolean }[];
         index: number;
-        judgeAI?: "waiting" | "ready";
+        ideas?: "waiting" | "ready";
       }
     | undefined;
   readContext?: string;
@@ -426,13 +427,27 @@ export class GlassesApp {
   ) {
     if (!back && this.chat?.id !== chat.id)
       back = () => this.chatList("", false, chat.id);
-    const d = await this.api(
-      "/glasses/chats/" +
-        encodeURIComponent(chat.id) +
-        "/messages?search=" +
-        encodeURIComponent(search) +
-        (before ? "&before=" + before : ""),
-    );
+    const previous = this.frame;
+    const path = `/glasses/chats/${encodeURIComponent(chat.id)}/messages?search=${encodeURIComponent(search)}` +
+      (before ? `&before=${before}` : "");
+    const loading: Frame = {
+      title: `Opening · ${chat.title}`,
+      body: "Loading messages…",
+      icon: "history",
+      footer: "",
+      loading: true,
+    };
+    // Don’t rebuild the lens twice for a history response that arrives immediately.
+    const indicator = setTimeout(() => {
+      if (this.frame === previous) this.emit(loading);
+    }, 150);
+    const d = await this.api(path)
+      .catch((error) => {
+        // Recovery must return to the source view, not to a stale loading frame.
+        if (this.frame === loading) this.emit(previous);
+        throw error;
+      })
+      .finally(() => clearTimeout(indicator));
     if (this.chat?.id !== chat.id) {
       this.draft = "";
       this.reply = undefined;
@@ -500,7 +515,7 @@ export class GlassesApp {
     this.menu = undefined;
     const c = this.chat!,
       m = this.messages[this.messageIndex];
-    const total = this.messages.length;
+
     if (this.messageIndex < 0) {
       this.emit({
         title: short(c.title),
@@ -514,14 +529,13 @@ export class GlassesApp {
       return;
     }
     if (!m) {
+      const searchEnd = !!this.query && this.messages.length > 0;
       this.emit({
         title: short(c.title),
         icon: "compose",
-        body: this.query
-          ? "No messages match your search."
-          : total
-            ? "You’re at the latest message."
-            : "No messages yet.",
+        body: searchEnd
+          ? "End of search results.\nSwipe up to revisit matches."
+          : this.query ? "No messages match your search." : "No messages yet.",
         footer: this.query
           ? "Double tap  Clear search"
           : this.voiceEnabled && c.kind !== "channel"
@@ -1057,22 +1071,22 @@ export class GlassesApp {
         ...fallback.filter((choice) => choice.text !== this.draft),
       ],
       index: 0,
-      ...(requestIdeas && this.judgeReplyIdeas ? { judgeAI: "waiting" as const } : {}),
+      ...(requestIdeas ? { ideas: "waiting" as const } : {}),
     };
     this.quick = quick;
     this.drawQuickReply(true);
     if (!requestIdeas) return;
-    const settleJudgeIdeas = (ready: boolean) => {
-      if (!this.judgeReplyIdeas || this.mode !== "quick" || this.quick !== quick) return;
-      quick.judgeAI = ready ? "ready" : undefined;
-      this.drawQuickReply(false);
+    const settleIdeas = (ready: boolean) => {
+      if (this.mode !== "quick" || this.quick !== quick) return;
+      quick.ideas = ready ? "ready" : undefined;
+      this.drawQuickReply(false, false);
     };
     void this.api("/glasses/chats/" + encodeURIComponent(source.chatId) + "/reply-ideas", {
       messageId: source.id,
       revision: source.revision,
     }).then((result) => {
       if (this.mode !== "quick" || this.quick !== quick) return;
-      if (!Array.isArray(result?.replies)) return settleJudgeIdeas(false);
+      if (!Array.isArray(result?.replies)) return settleIdeas(false);
       const seen = new Set(quick.choices.map(choice => choice.text));
       const ideas: typeof quick.choices = [];
       for (const text of result.replies.slice(0, 3)) {
@@ -1081,31 +1095,31 @@ export class GlassesApp {
         ideas.push({ text, ai: true });
       }
       // Make AI a swipe away without replacing the current choice or staging
-      // a send. Only the draft-only judge display redraws to announce it.
+      // a send. Refresh only the visible status and available choice count.
       quick.choices.splice(quick.index + 1, 0, ...ideas);
-      settleJudgeIdeas(ideas.length > 0);
-    }).catch(() => settleJudgeIdeas(false)); // Built-in ideas are already available.
+      settleIdeas(ideas.length > 0);
+    }).catch(() => settleIdeas(false)); // Built-in ideas are already available.
   }
   /**
    * Review screen with ideas (S3): one screen, one deliberate confirm.
    * Swipe cycles ideas; Tap sends the exact text shown, but never within 1 s
-   * of arriving here; Double tap goes back without sending. `arm` is false
-   * only for swipes, so changing the idea never re-arms or skips the guard.
+   * of arriving here; Double tap goes back without sending. Swipes and
+   * background availability updates never re-arm or skip the guard.
    */
-  drawQuickReply(arm = true) {
+  drawQuickReply(arm = true, stage = true) {
     const quick = this.quick!;
     const choice = quick.choices[quick.index];
     const lines = wrap(choice.text);
     this.mode = "quick";
     this.menu = undefined;
     this.reply = quick.source;
-    if (!this.publicPreview) this.stageAction(this.quickReplyAction(quick.source, choice.text), quick.source.revision);
+    if (stage && !this.publicPreview) this.stageAction(this.quickReplyAction(quick.source, choice.text), quick.source.revision);
     if (arm) this.actionGuardUntil = this.now() + 1000;
     this.emit({
       title: (this.publicPreview ? "Draft · " : "Send · ") + this.chat!.title,
       icon: "send",
       badge:
-        (choice.ai ? "AI " : quick.judgeAI === "waiting" ? "AI … · " : quick.judgeAI === "ready" ? "AI ready · " : "") +
+        (choice.ai ? "AI " : quick.ideas === "waiting" ? "AI … · " : quick.ideas === "ready" ? "AI ready · " : "") +
         (quick.index + 1) +
         " / " +
         quick.choices.length,
@@ -1492,7 +1506,7 @@ export class GlassesApp {
               undefined,
               this.messages[0]?.id,
             );
-          else if (this.messageIndex >= this.messages.length)
+          else if (!this.messages.length && !this.query)
             await this.dictateNew();
           else await this.readMessage();
         } else if (
@@ -1506,7 +1520,7 @@ export class GlassesApp {
           this.messageIndex = Math.max(
             this.hasOlder ? -1 : 0,
             Math.min(
-              this.messages.length,
+              this.query ? this.messages.length : Math.max(0, this.messages.length - 1),
               this.messageIndex + (event === "down" ? 1 : -1),
             ),
           );

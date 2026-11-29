@@ -270,12 +270,14 @@ test("reply opens without waiting for inference, then stages only the idea expli
   await opening;
   const displayed = app.frame.body;
   const staged = app.operationId;
-  assert.doesNotMatch(app.frame.badge ?? "", /^AI /);
+  assert.match(app.frame.badge ?? "", /^AI …/);
   finish({ replies: ["Does six still work?"] });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(app.frame.body, displayed);
   assert.equal(app.operationId, staged);
   assert.equal(app.pending?.text, displayed);
+  assert.match(app.frame.badge ?? "", /^AI ready/);
+  assert.match(page(app.frame).textObject.find(box => box.containerName === "badge")!.content!, /AI ready/);
   assert.deepEqual(writes, []);
   await app.input("down");
   assert.equal(app.frame.body, "Does six still work?");

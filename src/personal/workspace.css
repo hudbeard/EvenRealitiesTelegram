@@ -1116,23 +1116,12 @@ textarea:disabled {
 .composer-bottom {
   display: flex;
   gap: 10px;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
   border-top: 1px solid #eff3eb;
   padding-top: 10px;
 }
-.shortcuts {
-  display: flex;
-  gap: 5px;
-  flex-wrap: wrap;
-}
-.shortcuts button {
-  font-size: 9px;
-  padding: 5px 8px;
-  border-color: #e8eee2;
-  background: #f8faf5;
-  color: #889c7b;
-}
+
 #draft-count {
   font-size: 8px;
   color: #a0ad96;
@@ -1738,9 +1727,7 @@ body[data-view="display"] .gesture-guide {
   .composer-actions button {
     font-size: 10px;
   }
-  .shortcuts button {
-    font-size: 8px;
-  }
+
   .glasses-column {
     display: none;
   }
@@ -1939,10 +1926,7 @@ textarea {
 .composer-actions button {
   font-size: 11px;
 }
-.shortcuts button {
-  font-size: 10px;
-  color: #667e5c;
-}
+
 .bridge-caption {
   font-size: 10px;
   color: #75876b;
