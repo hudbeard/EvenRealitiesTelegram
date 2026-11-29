@@ -9,9 +9,9 @@ Most chats don’t need a phone screen. Fieldline puts Telegram’s unread inbox
 Even Hub runs the app in the phone WebView. A separate private backend holds the Telegram session. The user links their account using Telegram’s MTProto device authorization, then explicitly approves the glasses with a short-lived pairing code. No Telegram secrets go to the glasses. Fieldline does not send automatically and does not retry an uncertain send behind the user’s back.
 
 **Source:** https://github.com/hudbeard/EvenRealitiesTelegram
-**Video:** [65-second official-simulator walkthrough](media/fieldline-glasses-demo.mp4), with synthetic data.
+**Video:** [44-second official-simulator walkthrough](media/fieldline-glasses-demo.mp4), with synthetic data.
 **Judge instructions:** [HACKATHON.md](../HACKATHON.md). The full local simulator demo needs no account or hardware.
 
-**Disclosure:** Application implementation began on November 23, 2026. Before that, the repository contained preparation documents, the pinned simulator and CLI tooling, and `.gitignore`; see the [README disclosure](../README.md#build-period-disclosure). The walkthrough uses the official simulator; physical G2/R1, live Telegram delivery, and live speech are not verified. Fieldline is not affiliated with Telegram or Even Realities.
+**Disclosure:** Application implementation began on November 23, 2026. Before that, the repository contained preparation documents, the pinned simulator and CLI tooling, and `.gitignore`; see the [README disclosure](../README.md#build-period-disclosure). The walkthrough uses the official simulator; dictation uses injected audio and real Whisper inference. Physical G2/R1 capture and live Telegram delivery were not verified. Fieldline is not affiliated with Telegram or Even Realities.
 
 Before posting: use the branch or merged commit that contains the current video; confirm the platform accepts the video URL or upload format and complete any team fields. No submission has been made by this repository.

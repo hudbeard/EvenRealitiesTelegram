@@ -3,7 +3,7 @@
 **Team:** Hudson Beard · **Track:** Messaging & News
 **Deadline:** November 29, 2026, 19:59 UTC (1:59 p.m. Central)
 **Source:** [hudbeard/EvenRealitiesTelegram](https://github.com/hudbeard/EvenRealitiesTelegram)
-**Walkthrough:** [65-second official-simulator demo](docs/media/fieldline-glasses-demo.mp4) (synthetic conversations)
+**Walkthrough:** [44-second official-simulator demo](docs/media/fieldline-glasses-demo.mp4) (synthetic conversations)
 
 Fieldline brings your personal Telegram inbox to Even Realities G2. Swipe through unread chats, preview and open a thread, then review the exact outgoing text before sending. Catch-up takes you straight to the message behind a plan change, reply, or question. No message is sent without an explicit confirmation.
 

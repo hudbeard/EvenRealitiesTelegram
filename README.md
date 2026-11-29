@@ -6,9 +6,9 @@ Not affiliated with Telegram or Even Realities.
 
 ![Simulator home framebuffer](docs/media/glasses-home.png)
 
-[65-second official-simulator walkthrough](docs/media/fieldline-glasses-demo.mp4) · [Inbox preview](docs/media/glasses-inbox.png) · [Reply review](docs/media/glasses-review.png) · [Display verification](docs/glance-ui.md) · [Server setup](docs/standalone.md)
+[44-second official-simulator walkthrough](docs/media/fieldline-glasses-demo.mp4) · [Inbox preview](docs/media/glasses-inbox.png) · [Reply review](docs/media/glasses-review.png) · [Display verification](docs/glance-ui.md) · [Server setup](docs/standalone.md)
 
-**Verified:** both production builds, automated tests, and an official Even Hub simulator walkthrough with synthetic conversations. Dictation gestures were checked in the simulator; recording through draft review was checked in Chromium with synthetic audio and a loopback transcript fixture. Physical G2/R1 capture, live transcription quality, and real Telegram delivery were not verified by those checks.
+**Verified:** both production builds, automated tests, and an official Even Hub simulator walkthrough with synthetic conversations. Live dictation and editable drafts were checked with actual Whisper inference and injected audio; server-generated replies were checked with a local Qwen model. Physical G2/R1 capture and real Telegram delivery were not verified.
 
 ## What happens on the glasses
 
