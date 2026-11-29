@@ -201,6 +201,12 @@ async function verify() {
       join(artifacts, "companion"),
     ]),
   );
+  await app("companion-reaction", "--demo", {}, (origin) =>
+    check("Companion reaction confirmation and glyph readback", [
+      "tests/companion-reaction-chromium.mjs",
+      origin,
+    ]),
+  );
   await app("lens", "--demo", ai, async (origin) => {
     const automationPort = String(await port());
     const simulator = `http://127.0.0.1:${automationPort}`;
