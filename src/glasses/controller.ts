@@ -173,7 +173,6 @@ export class GlassesApp {
         index: number;
       }
     | undefined;
-  private ideas = new Map<string, Promise<string[]>>();
   readContext?: string;
   readBadge?: string;
   readAction = "Continue";
@@ -1042,42 +1041,12 @@ export class GlassesApp {
     if (this.mode !== "draft" || !this.draftReady) return;
     this.review(this.replyAction(this.draft), this.reply?.revision ?? "", () => this.showDraft());
   }
-  private replyIdeas(source: Source) {
-    const key = JSON.stringify([source.chatId, source.id, source.revision]);
-    let request = this.ideas.get(key);
-    if (!request) {
-      request = this.api(
-        "/glasses/chats/" + encodeURIComponent(source.chatId) + "/reply-ideas",
-        {
-          messageId: source.id,
-          revision: source.revision,
-        },
-      )
-        .then((result) =>
-          Array.isArray(result.replies)
-            ? result.replies.filter(
-                (item: unknown): item is string =>
-                  typeof item === "string" && !!item.trim(),
-              )
-            : [],
-        )
-        .catch(() => []);
-      this.ideas.set(key, request);
-      if (this.ideas.size > 24)
-        this.ideas.delete(this.ideas.keys().next().value!);
-      void request.then((replies) => {
-        if (!replies.length && this.ideas.get(key) === request)
-          this.ideas.delete(key);
-      });
-    }
-    return request;
-  }
-  async quickReply(source: Source) {
+  quickReply(source: Source) {
     this.setComposeTarget(source);
     if (this.editableDrafts.has(this.draftKey(source))) return this.showDraft();
     const existing = this.draft ? [{ text: this.draft }] : [];
     const fallback = replyChoices(source).map(([, text]) => ({ text }));
-    const quick = {
+    const quick: NonNullable<GlassesApp["quick"]> = {
       source,
       choices: [
         ...existing,
@@ -1086,35 +1055,24 @@ export class GlassesApp {
       index: 0,
     };
     this.quick = quick;
-    const request =
-      this.replyIdeasEnabled && !source.outgoing && source.text.trim()
-        ? this.replyIdeas(source)
-        : undefined;
-    let initial: string[] = [];
-    if (request && !existing.length) {
-      // Stay on the source briefly. An API timeout must not delay the built-in replies.
-      initial = await Promise.race([
-        request,
-        new Promise<string[]>((resolve) => setTimeout(() => resolve([]), 750)),
-      ]);
-      if (initial.length)
-        quick.choices = [
-          ...initial.map((text) => ({ text, ai: true })),
-          ...fallback.filter((choice) => !initial.includes(choice.text)),
-        ];
-    }
     this.drawQuickReply(true);
-    if (request && !initial.length)
-      void request.then((replies) => {
-        if (this.quick !== quick || !replies.length) return;
-        const oldText = quick.choices.map((choice) => choice.text);
-        quick.choices.push(
-          ...replies
-            .filter((text) => !oldText.includes(text))
-            .map((text) => ({ text, ai: true })),
-        );
-        // Keep the visible choice and confirmation stable; the next swipe reveals new ideas.
-      });
+    if (!this.replyIdeasEnabled || this.publicPreview || source.outgoing || !source.text.trim()) return;
+    void this.api("/glasses/chats/" + encodeURIComponent(source.chatId) + "/reply-ideas", {
+      messageId: source.id,
+      revision: source.revision,
+    }).then((result) => {
+      if (this.mode !== "quick" || this.quick !== quick || !Array.isArray(result?.replies)) return;
+      const seen = new Set(quick.choices.map(choice => choice.text));
+      const ideas: typeof quick.choices = [];
+      for (const text of result.replies.slice(0, 3)) {
+        if (typeof text !== "string" || !text.trim() || seen.has(text)) continue;
+        seen.add(text);
+        ideas.push({ text, ai: true });
+      }
+      // Make AI a swipe away without redrawing, replacing the current choice,
+      // or staging a new send behind the wearer's back.
+      quick.choices.splice(quick.index + 1, 0, ...ideas);
+    }).catch(() => { /* Built-in ideas are already available. */ });
   }
   /**
    * Review screen with ideas (S3): one screen, one deliberate confirm.
@@ -1129,7 +1087,7 @@ export class GlassesApp {
     this.mode = "quick";
     this.menu = undefined;
     this.reply = quick.source;
-    this.stageAction(this.replyAction(choice.text), quick.source.revision);
+    this.stageAction(this.quickReplyAction(quick.source, choice.text), quick.source.revision);
     if (arm) this.actionGuardUntil = this.now() + 1000;
     this.emit({
       title: (this.publicPreview ? "Draft · " : "Send · ") + this.chat!.title,
@@ -1171,12 +1129,15 @@ export class GlassesApp {
       text,
     };
   }
+  private quickReplyAction(source: Source, text: string): PersonalAction {
+    return { kind: "reply", chatId: source.chatId, messageId: source.id, text };
+  }
   async confirmQuickReply() {
     const quick = this.quick!;
     const text = quick.choices[quick.index].text;
     this.setComposeTarget(quick.source);
     this.setDraft(text);
-    const action = this.replyAction(text);
+    const action = this.quickReplyAction(quick.source, text);
     if (wrap(text).length > 5) {
       // Too long to show whole here: page through it first, with its own guard.
       this.review(action, quick.source.revision, () => this.drawQuickReply());
@@ -1184,6 +1145,7 @@ export class GlassesApp {
     }
     if (
       this.pending?.text !== text ||
+      this.pending.chatId !== action.chatId ||
       this.pending.messageId !== action.messageId ||
       this.pending.kind !== action.kind
     )

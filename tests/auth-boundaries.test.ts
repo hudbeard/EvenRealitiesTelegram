@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { createServer as httpServer } from "node:http";
 import { resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -57,6 +58,7 @@ test("startup never implicitly selects live mode or binds a live wildcard listen
 test("public demo has no Telegram browser login, owner listener, or external integrations", async (t) => {
   const app = await start(t, ["--public-demo"], {
     STT_API_URL: "https://example.invalid", REPLY_AI_URL: "https://example.invalid", REPLY_AI_MODEL: "unused",
+    REPLY_AI_ALLOW_EXTERNAL: "true",
     FIELDLINE_WHISPER_CLI: "/nonexistent/whisper-cli", FIELDLINE_WHISPER_MODEL: "/nonexistent/tiny.en.bin",
   });
   await app.ready();
@@ -68,6 +70,96 @@ test("public demo has no Telegram browser login, owner listener, or external int
   assert.equal((await fetch(app.base + "/login")).status, 404);
   assert.equal((await fetch(app.base + "/api/login/qr/start", post())).status, 404);
   await assert.rejects(fetch(app.owner + "/login"));
+});
+
+test("reply ideas coalesce per authorized display and current source revision", async (t) => {
+  const prompts: unknown[] = [];
+  const provider = httpServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    prompts.push(JSON.parse(JSON.parse(Buffer.concat(chunks).toString()).messages[1].content));
+    await new Promise(done => setTimeout(done, 60));
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ replies: ["Which prototype should I bring?"] }) } }] }));
+  }).listen(0, "127.0.0.1");
+  await once(provider, "listening");
+  t.after(() => { provider.closeAllConnections(); provider.close(); });
+  const address = provider.address();
+  assert(address && typeof address !== "string");
+  const app = await start(t, ["--demo"], {
+    REPLY_AI_URL: `http://127.0.0.1:${address.port}/v1/chat/completions`, REPLY_AI_MODEL: "fixture",
+  });
+  await app.ready();
+  const first = await pairDemo(app), second = await pairDemo(app);
+  const chat = app.base + "/api/glasses/chats/demo:maya";
+  const { messages } = await (await fetch(chat + "/messages", { headers: first })).json();
+  const source = messages.find((m: { id: number }) => m.id === 11);
+  const route = chat + "/reply-ideas";
+  const ideas = (headers: Record<string, string> = first, revision = source.revision, messageId = source.id) =>
+    fetch(route, post({ messageId, revision, text: "discard client text" }, headers));
+  assert.equal((await ideas({})).status, 401);
+  assert.equal((await ideas(first, "obsolete")).status, 409);
+  assert.deepEqual(await (await ideas(first, messages[0].revision, messages[0].id)).json(), { replies: [] });
+  assert.equal(prompts.length, 0);
+  const expected = { replies: ["Which prototype should I bring?"] };
+  for (const response of await Promise.all([ideas(), ideas()])) {
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await response.json(), expected);
+  }
+  assert.deepEqual(await (await ideas()).json(), expected);
+  assert.deepEqual(prompts, [{ telegramMessage: source.text }]);
+  assert.deepEqual(await (await ideas(second)).json(), expected);
+  assert.equal(prompts.length, 2);
+  await fetch(app.base + "/api/logout", post({}, first));
+  assert.equal((await ideas(first)).status, 401);
+  assert.doesNotMatch(app.output(), /prototype|discard client text/);
+});
+
+async function pairDemo(app: Awaited<ReturnType<typeof start>>) {
+  const { id, code } = await (await fetch(app.base + "/api/pair", post())).json();
+  await fetch(app.base + "/api/pair/approve", post({ code }));
+  const { token } = await (await fetch(app.base + "/api/pair/status", post({ id }))).json();
+  assert.match(token, /^[a-f0-9]{64}$/);
+  return { Authorization: "Bearer " + token };
+}
+
+const realReplyProvider = process.env.FIELDLINE_TEST_REPLY_AI_URL;
+test("local GGUF generates grounded reply ideas through the paired synthetic API", {
+  skip: realReplyProvider ? false : "provide FIELDLINE_TEST_REPLY_AI_URL for the local llama.cpp smoke",
+}, async (t) => {
+  const url = new URL(realReplyProvider!);
+  assert(["127.0.0.1", "[::1]"].includes(url.hostname), "The smoke is loopback-only.");
+  const app = await start(t, ["--demo"], {
+    REPLY_AI_URL: url.href, REPLY_AI_MODEL: process.env.FIELDLINE_TEST_REPLY_AI_MODEL ?? "fieldline-local",
+  });
+  await app.ready();
+  const headers = await pairDemo(app);
+  for (const [id, messageId, topic] of [["demo:maya", 11, /prototype/i], ["demo:crew", 21, /river cafe|6:30/i]] as const) {
+    const chat = app.base + "/api/glasses/chats/" + id;
+    const history = async () => (await fetch(chat + "/messages", { headers })).json();
+    const before = await history();
+    const source = before.messages.find((item: { id: number }) => item.id === messageId);
+    assert(source);
+    async function ideas() {
+      const since = performance.now();
+      const r = await fetch(chat + "/reply-ideas", post({ messageId, revision: source.revision }, headers));
+      assert.equal(r.status, 200);
+      const { replies } = await r.json();
+      return { replies, elapsed: Math.round(performance.now() - since) };
+    }
+    const generated = await ideas();
+    assert(generated.replies.length > 0, "The live provider returned no valid ideas.");
+    assert(generated.replies.some((reply: string) => topic.test(reply)), JSON.stringify(generated.replies));
+    for (const reply of generated.replies) {
+      assert.notEqual(reply, source.text);
+      assert.match(reply, /\?$/);
+    }
+    const cached = await ideas();
+    assert.deepEqual(cached.replies, generated.replies);
+    assert.deepEqual(await history(), before, "Generating drafts must not send or acknowledge messages.");
+    assert.equal(app.output().includes(source.text), false);
+    t.diagnostic(`${id}#${messageId}: generation ${generated.elapsed} ms; cached ${cached.elapsed} ms; ${JSON.stringify(generated.replies)}`);
+  }
 });
 
 const voiceOrigin = "https://fieldline.example";

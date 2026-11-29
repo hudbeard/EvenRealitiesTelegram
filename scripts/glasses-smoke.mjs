@@ -75,6 +75,14 @@ async function gesture(action) {
 }
 const tap = () => gesture("click");
 const back = () => gesture("double_click");
+const expectReplyIdeas = process.env.EXPECT_REPLY_IDEAS === "1";
+async function swipeToIdea(matches) {
+  for (let i = 0; i < 10; i++) {
+    const next = await gesture("down");
+    if (matches(next)) return next;
+  }
+  assert.fail("Expected quick-reply idea did not appear");
+}
 /** Wait out the 1 s review entry guard, then confirm Send/Save/React now. */
 async function confirmReviewed() {
   const open = await frame();
@@ -243,16 +251,14 @@ assert.equal((await frame()).title, "Send · Maya");
 assert.match((await frame()).context, /prototype too/);
 assert.match((await frame()).footer, /Tap  Send now/);
 const first = (await frame()).body;
-if (process.env.EXPECT_REPLY_IDEAS === "1") {
-  assert.match((await frame()).badge, /^AI /);
-  assert.equal(first, "Which prototype should I bring?");
-}
+assert.doesNotMatch((await frame()).badge, /^AI /);
 await shot("04-quick-reply", (litIn) => {
   assert(litIn(12, 253, 200, 35) > 100, "Missing primary Send affordance");
   assert(litIn(224, 253, 330, 35) > 80, "Missing secondary review gestures");
 });
-await gesture("down");
-const chosen = (await frame()).body;
+const chosen = (expectReplyIdeas
+  ? await swipeToIdea(({ badge, body }) => /^AI /.test(badge) && /prototype/i.test(body))
+  : await gesture("down")).body;
 assert.notEqual(chosen, first);
 await shot("05-second-idea");
 await back();
@@ -284,7 +290,7 @@ await back();
 assert.match(focusedRow(await frame()), /^● Maya · 1$|^Maya$/);
 await shortcut("Saved Messages");
 assert.equal((await frame()).title, "Saved Messages");
-assert.match((await frame()).body, new RegExp(chosen.slice(0, 12)));
+assert((await frame()).body.includes(chosen.slice(0, 12)));
 await shot("08-saved");
 
 await shortcut("Message actions");
@@ -324,10 +330,9 @@ await shot("10-group-transcript-swiped", (litIn) => {
 await gesture("up");
 await tap();
 assert.equal((await frame()).title, "Send · Build night");
-if (process.env.EXPECT_REPLY_IDEAS === "1")
-  assert.equal((await frame()).body, "Is River Cafe the final spot?");
-await gesture("down");
-assert.match((await frame()).body, /6:30/);
+if (expectReplyIdeas)
+  await swipeToIdea(({ badge, body }) => /^AI /.test(badge) && /river cafe|6:30/i.test(body));
+assert.match((await swipeToIdea(({ badge, body }) => !/^AI /.test(badge) && /6:30/.test(body))).body, /6:30/);
 await shot("10-plan-idea");
 await back();
 await back();
