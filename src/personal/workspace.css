@@ -1152,122 +1152,6 @@ textarea:disabled {
   width: 11px;
   height: 11px;
 }
-.welcome {
-  display: grid;
-  grid-template-columns: 1.1fr 0.9fr;
-  gap: 80px;
-  max-width: 1060px;
-  margin: 85px auto;
-  padding: 0 30px;
-  align-items: center;
-}
-.welcome h1 {
-  font-size: 48px;
-  font-weight: 500;
-  line-height: 1.08;
-  letter-spacing: -0.055em;
-  margin: 20px 0;
-}
-.welcome-copy > p:not(.eyebrow) {
-  font-size: 14px;
-  line-height: 1.8;
-  color: #819078;
-  max-width: 400px;
-}
-.welcome-features {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  margin-top: 30px;
-}
-.welcome-features span {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  color: #6e8864;
-  font-size: 12px;
-}
-.welcome-features .icon {
-  height: 18px;
-  width: 18px;
-}
-.pair-panel {
-  background: white;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 32px;
-}
-.onboard-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 45px;
-  height: 45px;
-  border-radius: 13px;
-  background: #edf4e6;
-  color: #729260;
-  margin-bottom: 22px;
-}
-.onboard-icon .icon {
-  width: 26px;
-  height: 26px;
-}
-.pair-panel h2 {
-  font-size: 26px;
-  letter-spacing: -0.035em;
-  font-weight: 550;
-  line-height: 1.2;
-  margin: 8px 0 20px;
-}
-.setup-steps {
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 13px;
-  margin: 22px 0;
-}
-.setup-steps li {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  font-size: 11px;
-  color: #85947b;
-}
-.setup-steps li span {
-  width: 21px;
-  height: 21px;
-  border: 1px solid #dce5d2;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  color: #7d9d67;
-  font-size: 9px;
-}
-.pair-panel p:not(.eyebrow) {
-  font-size: 11px;
-  line-height: 1.7;
-  color: #8e9d82;
-}
-.pair-panel strong {
-  display: block;
-  font-family: monospace;
-  letter-spacing: 0.2em;
-  font-size: 30px;
-  margin: 18px 0;
-}
-.pair-panel strong:empty {
-  display: none;
-}
-.pair-panel button {
-  width: 100%;
-  margin-top: 10px;
-}
-.pair-panel .privacy-note {
-  justify-content: center;
-  margin-top: 17px;
-  font-size: 9px;
-}
 .toast {
   position: fixed;
   bottom: 23px;
@@ -1501,10 +1385,6 @@ body[data-view="display"] .gesture-guide {
   .card-kind {
     font-size: 7px;
   }
-  .welcome {
-    gap: 40px;
-    margin-top: 65px;
-  }
 }
 @media (max-width: 980px) {
   .app-workspace {
@@ -1528,19 +1408,6 @@ body[data-view="display"] .gesture-guide {
   }
   .main-column {
     padding: 29px;
-  }
-  .welcome h1 {
-    font-size: 40px;
-  }
-  .welcome {
-    gap: 30px;
-    padding: 0 30px;
-  }
-  .pair-panel {
-    padding: 25px;
-  }
-  .welcome-features {
-    font-size: 11px;
   }
 }
 @media (max-width: 700px) {
@@ -1758,31 +1625,6 @@ body[data-view="display"] .gesture-guide {
   }
   .glasses-column .gesture-guide p {
     font-size: 10px;
-  }
-  .welcome {
-    display: block;
-    margin: 45px auto 25px;
-    padding: 0 22px;
-  }
-  .welcome h1 {
-    font-size: 39px;
-  }
-  .welcome-copy > p:not(.eyebrow) {
-    font-size: 13px;
-  }
-  .welcome-features {
-    gap: 11px;
-    margin: 24px 0 30px;
-  }
-  .welcome-features span {
-    font-size: 11px;
-  }
-  .pair-panel {
-    padding: 25px;
-    margin: 0 0 25px;
-  }
-  .pair-panel h2 {
-    font-size: 24px;
   }
   .toast {
     bottom: 81px;

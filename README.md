@@ -25,7 +25,7 @@ npm run glasses:simulate
 
 The display pairs itself and opens an inbox with sample conversations. No Telegram account, API key, microphone, or physical glasses are needed. Swipe to move, tap to open or confirm, and double tap to go back. Sends in this mode only change the sample inbox.
 
-Open the [web companion](http://127.0.0.1:3003/personal.html) and choose **Try the demo** to explore the sample chats without connecting Telegram. To use your account instead, open the companion on your private Fieldline server and follow its pairing steps.
+Open the [web companion](http://127.0.0.1:3003/personal.html) and choose **Try the demo** to explore the sample chats without connecting Telegram. On a private server, follow the guided setup to connect your account, or choose **Explore sample workspace** for a read-only browser tour that does not pair or contact the server.
 
 In a conversation, select a message, choose **React**, and confirm. A small thumbs-up appears on that message once the reaction is confirmed.
 
