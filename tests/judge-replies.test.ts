@@ -19,6 +19,25 @@ test("only an incoming immutable fixture reference can select a public reply ide
   assert.equal(judgeFixtureId("demo:maya", { ...valid, revision: "0".repeat(64) }, { ...source, revision: valid.revision }), undefined);
 });
 
+test("the relay validates bounded streaming responses with the same draft rules", async () => {
+  let calls = 0;
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    // A valid JSON response can exceed the byte cap without declaring a length.
+    if (calls++ > 0) res.write(" ".repeat(2049));
+    res.write('{"replies":["I have already sent it. Can you check?", "I hear you.",');
+    res.end('"Which prototype should I bring?"]}');
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as { port: number };
+  try {
+    const client = judgeReplyClient(port, key);
+    assert.deepEqual(await client("maya-11"), ["I hear you.", "Which prototype should I bring?"]);
+    assert.deepEqual(await client("maya-11"), []);
+  }
+  finally { server.closeAllConnections(); server.close(); }
+});
+
 test("Mac hardware-side boundary shares one cold generation, keeps fixture selection server-owned, and fails closed", async () => {
   let calls = 0;
   let release!: () => void;

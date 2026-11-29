@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+import { readReplyJson, sanitizeReplyIdeas } from "./reply-suggestions.js";
 import type { Message } from "./types.js";
 
 // The receiver owns every possible model input. A visitor can select a fixture
@@ -25,10 +26,7 @@ export function judgeFixtureId(chatId: string, value: unknown, source?: Message 
         createHash("sha256").update(JSON.stringify(text)).digest("hex") === value.revision) return fixture;
   }
 }
-function sanitize(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return Array.from(new Set(value.slice(0, 3).filter((text): text is string => typeof text === "string" && text.length <= 110 && /^[^<>\p{Cc}\p{Cf}\p{Cs}]+[?？؟]$/u.test(text) && !/(?:\w+:\/\/|\bwww\.)/i.test(text))));
-}
+
 export function judgeReplyClient(port: number, key: string) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535 || !isRevision(key)) throw new Error("Invalid judge reply relay configuration");
   const endpoint = `http://127.0.0.1:${port}/fixture-replies`;
@@ -37,10 +35,8 @@ export function judgeReplyClient(port: number, key: string) {
     try {
       const reply = await fetch(endpoint, { method: "POST", redirect: "error", signal: AbortSignal.timeout(4000),
         headers: { "content-type": "application/json", "x-fixture-key": key }, body: JSON.stringify({ fixture }) });
-      if (!reply.body) return [];
-      const size = Number(reply.headers.get("content-length"));
-      if (!reply.ok || !Number.isInteger(size) || size < 2 || size > 2048) { await reply.body.cancel(); return []; }
-      return sanitize((await reply.json()).replies);
+      const result = await readReplyJson(reply, 2048);
+      return sanitizeReplyIdeas(result?.replies, FIXTURES[fixture][2]);
     } catch { return []; }
   };
 }
@@ -57,7 +53,8 @@ export function createJudgeReplyServer(key: string, generate: (text: string) => 
     if (active || Date.now() < cooldown) return Promise.resolve([]);
     const start = Date.now();
     observe("cold-start", fixture);
-    const promise = Promise.resolve().then(() => generate(FIXTURES[fixture][2])).then(sanitize).catch(() => []).then(replies => {
+    const text = FIXTURES[fixture][2];
+    const promise = Promise.resolve().then(() => generate(text)).then(replies => sanitizeReplyIdeas(replies, text)).catch(() => []).then(replies => {
       if (replies.length) complete.set(fixture, replies);
       else cooldown = Date.now() + 10_000;
       observe("cold-end", fixture, replies.length, Date.now() - start);
