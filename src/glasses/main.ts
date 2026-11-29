@@ -98,12 +98,38 @@ async function api(path: string, body?: unknown) {
 function render(frame: Frame) {
   current = frame;
   el("title").textContent = frame.title;
+  const head = el("title").parentElement!;
+  head.classList.toggle("transcript-head", !!frame.transcript);
+  let state = head.querySelector(".thread-state");
+  if (!state) {
+    state = document.createElement("span");
+    state.className = "thread-state";
+    el("title").after(state);
+  }
+  state.textContent = frame.transcript && frame.context ? "· " + frame.context : "";
   el("badge").textContent = displayBadge(frame);
   el("context").textContent = frame.context ?? "";
-  el("context").hidden = !frame.context;
+  el("context").hidden = !!frame.transcript || !frame.context;
   el("body").hidden = !!frame.split;
   el("body").textContent = frame.body;
   el("body").classList.toggle("review", frame.icon === "send");
+  el("body").classList.toggle("transcript", !!frame.transcript);
+  if (frame.transcript) {
+    el("body").replaceChildren(...frame.transcript.map(({ lines, focused }) => {
+      const row = document.createElement("span");
+      row.classList.toggle("focused", focused);
+      if (focused) {
+        const arrow = document.createElement("span");
+        arrow.className = "transcript-cursor";
+        arrow.setAttribute("aria-hidden", "true");
+        arrow.textContent = "▶";
+        row.append(arrow);
+        row.setAttribute("aria-current", "true");
+      }
+      row.append(lines.join("\n"));
+      return row;
+    }));
+  }
   el("split").hidden = !frame.split;
   if (frame.split) {
     const split = frame.split;
@@ -122,7 +148,7 @@ function render(frame: Frame) {
     el("preview-detail").textContent = clampLines(split.detail, frame.context ? 3 : 4, 286);
   }
   const [primary, hints] = displayFooter(frame);
-  const action = document.createElement(frame.icon === "send" ? "strong" : "span");
+  const action = document.createElement(frame.icon === "send" || frame.transcript ? "strong" : "span");
   action.textContent = primary;
   el("footer").replaceChildren(action, hints ? "  ·  " + hints : "");
   (el("screen-icon") as HTMLImageElement).src =

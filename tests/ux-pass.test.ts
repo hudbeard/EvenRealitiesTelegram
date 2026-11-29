@@ -101,7 +101,7 @@ test("ux must2: swiping past the last message opens the next unread chat on its 
     await h.app.input("down");
     assert.equal(h.app.frame.title, "Build night");
     assert.match(h.app.frame.body, /River Cafe/);
-    assert.match(h.app.frame.badge ?? "", /^2 \/ 3$/);
+    assert.match(h.app.frame.transcript?.find((row) => row.focused)?.lines.join(" ") ?? "", /River Cafe/);
     await h.app.settled();
     assert.equal(h.p.chats.find((c) => c.id === "demo:maya")!.unread, 0);
     await h.app.input("down");
@@ -369,15 +369,16 @@ test("ux must4: long titles are truncated but keep the unread count; headings fi
   assert.equal(inboxHeading({ ...chat, unread: 3, lastDate: undefined }, 0), "Group · 3 unread");
 });
 
-test("ux must4: thread context uses relative time and keeps UNREAD until seen; live badge counts unread", async () => {
+test("ux must4: the compact thread header keeps UNREAD until seen; live inbox badge counts unread", async () => {
   const h = demoHarness();
   try {
     await h.app.start();
     await h.app.input("tap");
-    assert.equal(h.app.frame.context, "Maya · 10m · UNREAD");
+    assert.equal(h.app.frame.context, "UNREAD");
     await h.app.settled();
     await h.app.input("up");
-    assert.equal(h.app.frame.context, "You · 30m");
+    assert.equal(h.app.frame.context, undefined);
+    assert.match(h.app.frame.transcript?.find((row) => row.focused)?.lines[0] ?? "", /^You:/);
     // A live (non-synthetic) inbox shows total unread instead of DEMO.
     h.app.synthetic = false;
     await h.app.home();

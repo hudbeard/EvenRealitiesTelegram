@@ -98,6 +98,20 @@ pre {
   text-overflow: ellipsis;
 }
 #footer strong { color: #ceffbd; }
+.thread-state:empty { display: none; }
+.display-head.transcript-head { gap: 1cqw; }
+.thread-state { color: #98c88a; font-size: 2.5cqw; white-space: nowrap; }
+#body.transcript {
+  font-family: Arial, sans-serif;
+  font-size: 3.2cqw;
+  line-height: 4.7cqw;
+  margin: 0;
+  padding-left: 4.3cqw;
+  color: #86b779;
+}
+.transcript > span { display: block; position: relative; }
+.transcript > .focused { color: #ceffbd; }
+.transcript-cursor { position: absolute; right: 100%; padding-right: 0.9cqw; }
 #body.review {
   flex: 1;
   padding: 1cqw 1.4cqw;

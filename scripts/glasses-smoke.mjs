@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
@@ -89,6 +90,7 @@ async function confirmReviewed() {
 function focusedRow(current) {
   return current.split.rows[current.split.index];
 }
+const focusedMessage = (current) => current.transcript.find((row) => row.focused).lines.join("\n");
 async function focus(label) {
   for (let i = 0; i < 130; i++) {
     const current = await frame();
@@ -213,6 +215,10 @@ assert(
 await tap();
 assert.equal((await frame()).title, "Maya");
 assert.match((await frame()).body, /prototype too/);
+assert.deepEqual((await frame()).transcript.map((row) => row.lines.join("\n")), [
+  "You: I will bring the glasses to the station at 6.",
+  "Maya: Can you bring the prototype too?",
+]);
 await shot("03-thread");
 const original = await history("demo:maya");
 
@@ -245,7 +251,7 @@ assert.deepEqual(await history("demo:maya"), original);
 await confirmReviewed();
 assert.equal((await frame()).title, "Maya");
 assert.match((await frame()).context, /Demo Sent/);
-assert.equal((await frame()).body.split("\n")[0], chosen);
+assert.equal(focusedMessage(await frame()), "You: " + chosen);
 const sent = (await history("demo:maya")).at(-1);
 assert.equal(sent.text, chosen);
 assert.equal(sent.replyTo, 11);
@@ -279,6 +285,28 @@ await shot("09-reacted");
 
 await shortcut("Next unread chat");
 assert.equal((await frame()).title, "Build night");
+const build = await frame();
+assert.deepEqual(build.transcript.map((row) => row.lines.join(" ").replace(/ +/g, " ")), [
+  "Leo: Meet at the station at 6.",
+  "Leo: Update: meet at River Cafe at 6:30 instead of the station.",
+  "Nia: I have a spare charger.",
+]);
+assert.match(focusedMessage(build), /River Cafe/);
+await shot("10-group-transcript", (litIn) => {
+  for (let i = 0; i < 4; i++) {
+    assert(litIn(36, 47 + i * 27, 528, 27) > 65, "Missing transcript line " + (i + 1));
+  }
+  assert(litIn(12, 74, 24, 27) > 30, "Missing focused update cursor");
+  assert(litIn(12, 253, 140, 35) > 80, "Missing Reply label");
+  assert(litIn(153, 253, 411, 35) > 140, "Missing swipe or menu labels");
+});
+await gesture("down");
+assert.match(focusedMessage(await frame()), /Nia: I have a spare charger/);
+await shot("10-group-transcript-swiped", (litIn) => {
+  assert(litIn(12, 128, 24, 27) > 30, "Cursor did not follow the focus to Nia");
+  assert.equal(litIn(12, 74, 24, 27), 0, "Old transcript cursor remains visible");
+});
+await gesture("up");
 await tap();
 assert.equal((await frame()).title, "Send · Build night");
 if (process.env.EXPECT_REPLY_IDEAS === "1")
@@ -306,6 +334,40 @@ await tap();
 assert.equal((await frame()).title, "Design team");
 assert.match((await frame()).body, /send the working build/);
 
+// Add a long outgoing fixture only to the synthetic provider after the normal journey.
+const longText = Array.from({ length: 12 }, (_, i) =>
+  `Line ${i + 1}: Verify the transcript stays fully on screen.`,
+).join("\n");
+const seeded = await request(server + "/api/glasses/action", {
+  operationId: randomUUID(),
+  action: { kind: "send", chatId: "demo:design", messageId: 0, text: longText },
+  revision: "",
+  confirmed: true,
+}, token);
+assert.equal(seeded.status, "sent");
+assert.equal((await history("demo:design")).at(-1).text, longText);
+await shortcut("Open inbox");
+await choose("Design team");
+assert.equal((await frame()).transcript.length, 1);
+assert.equal((await frame()).transcript[0].lines.length, 7);
+assert.match((await frame()).footer, /Tap  Read/);
+await shot("14-long-transcript", (litIn) => {
+  for (let i = 0; i < 7; i++) {
+    assert(litIn(36, 47 + i * 27, 528, 27) > 70, "Missing long transcript line " + (i + 1));
+  }
+  assert.equal(litIn(12, 236, 552, 17), 0, "Transcript overlaps footer gap");
+  assert(litIn(12, 253, 140, 35) > 80, "Missing Read label");
+});
+await tap();
+const longPages = [(await frame()).body];
+while ((await frame()).footer.includes("Next page")) {
+  assert(longPages.length < 5, "Read should reach its final page");
+  await tap();
+  longPages.push((await frame()).body);
+}
+assert.equal(longPages.join("\n"), longText);
+await shot("15-long-read-last");
+
 const entries = (await request(sim + "/api/console")).entries;
 const boot401 = entries.filter(isExpiredBootDialogs401);
 const errors = entries.filter(
@@ -318,7 +380,7 @@ assert.ok(
 assert.deepEqual(errors, []);
 const result = "PASS: " +
     count +
-    " framebuffers; five rendered rows and moving cursor; exact reply, cancellation, inline receipt; shortcuts, save, reaction, and Catch-up source.";
+    " framebuffers; five inbox rows; chronological three-message thread, moving focus, seven-line long preview and exact Read; exact reply, cancellation, inline receipt; shortcuts, save, reaction, and Catch-up source.";
 await writeFile("artifacts/glasses/report.json", JSON.stringify({
   source: "official Even Hub simulator automation",
   synthetic: true,
