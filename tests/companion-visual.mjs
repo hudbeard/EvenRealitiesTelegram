@@ -18,7 +18,12 @@ try {
     try {
       const page = await context.newPage();
       const errors = [];
+      const setupWrites = [];
       page.on("pageerror", (error) => errors.push(error.message));
+      page.on("request", (request) => {
+        const path = new URL(request.url()).pathname;
+        if (request.method() !== "GET" && path.startsWith("/api/")) setupWrites.push(path);
+      });
       const capture = async (state) => {
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
           `${state} overflows at ${width}px`);
@@ -29,10 +34,12 @@ try {
       await demo.waitFor();
       assert((await demo.boundingBox()).y < 900, `Demo entry is below the fold at ${width}px`);
       await capture("welcome");
+      assert.deepEqual(setupWrites, [], "Opening the companion must not start pairing or sign-in");
       await demo.click();
       await page.locator("#workspace").waitFor();
       await page.locator("#last-updated").filter({ hasText: /updated/i }).waitFor({ state: "attached" });
       await capture("workspace");
+      assert(!setupWrites.some((path) => /(?:^|\/)login(?:\/|$)/.test(path)), "Demo must not start Telegram sign-in");
       assert.deepEqual(errors, []);
     } finally {
       await context.close();
