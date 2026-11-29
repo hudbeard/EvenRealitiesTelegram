@@ -1,8 +1,11 @@
 // Run against a fresh, disposable local synthetic server (no Telegram account).
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { chromium } from "../.tooling/node_modules/playwright/index.mjs";
 
 const base = new URL(process.argv[2]);
+const evidence = process.argv[3];
 assert.equal(base.origin, `http://127.0.0.1:${base.port}`);
 const health = await (await fetch(new URL("/api/health", base))).json();
 assert.equal(health.mode, "personal-demo");
@@ -83,6 +86,11 @@ try {
   await reactedRow.locator(".message-reaction").waitFor();
   assert.equal(await row.locator(".message-reaction").innerText(), "👍");
   assert.equal(await glyph.count(), 1);
+  if (evidence) {
+    await mkdir(evidence, { recursive: true });
+    await reactedRow.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(evidence, "reaction-390.png"), animations: "disabled" });
+  }
   await button("Back to conversations").click();
   await button(/^Open Build night\b/).click();
   await page.locator("[data-message-id='21']").waitFor();

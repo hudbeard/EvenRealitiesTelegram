@@ -205,6 +205,7 @@ async function verify() {
     check("Companion reaction confirmation and glyph readback", [
       "tests/companion-reaction-chromium.mjs",
       origin,
+      join(artifacts, "companion"),
     ]),
   );
   await app("lens", "--demo", ai, async (origin) => {

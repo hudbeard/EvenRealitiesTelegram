@@ -27,6 +27,8 @@ The display pairs itself and opens an inbox with sample conversations. No Telegr
 
 Open the [web companion](http://127.0.0.1:3003/personal.html) and choose **Try the demo** to explore the sample chats without connecting Telegram. To use your account instead, open the companion on your private Fieldline server and follow its pairing steps.
 
+In a conversation, select a message, choose **React**, and confirm. A small thumbs-up appears on that message once the reaction is confirmed.
+
 ## Use your own account
 
 Follow [private server setup and display pairing](docs/account-linking.md#private-single-owner-live-mode). You run a server for one account, authorize it with Telegram, and package the display for that server’s private HTTPS address. The phone runs the app in Even Hub and connects to the glasses over Bluetooth. Telegram credentials and the account session stay on your server; the paired display gets a revocable access token. Never expose the live server or owner login to the public internet.
