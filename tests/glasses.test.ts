@@ -133,7 +133,7 @@ test("long text wraps without dropping letters and review paginates before confi
   assert.equal(writes, 1);
 });
 
-test("dictation goes from a message to send review, and Back keeps the draft on that source", async () => {
+test("dictation creates a draft bound to the message and review Back preserves it", async () => {
   const chat = {
     id: "p",
     title: "Plans",
@@ -163,10 +163,15 @@ test("dictation goes from a message to send review, and Back keeps the draft on 
   assert.equal(app.canDictate(), true);
   app.prepareDictation();
   await app.voiceText("I’ll be there at six.");
-  assert.equal(app.frame.title, "Send · Plans");
+  assert.equal(app.frame.title, "Draft · Plans");
   assert.equal(app.frame.body, "I’ll be there at six.");
+  assert.equal(!!app.pending, false);
+  await app.input("tap");
+  assert.equal(app.frame.title, "Send · Plans");
   assert.equal(app.pending?.messageId, 1);
   assert.equal(writes, 0);
+  await app.input("back");
+  assert.equal(app.frame.title, "Draft · Plans");
   await app.input("back");
   assert.equal(app.frame.title, "Plans");
   await app.input("tap");

@@ -71,13 +71,13 @@ test("public demo has no Telegram browser login, owner listener, or external int
 });
 
 const voiceOrigin = "https://fieldline.example";
-async function startVoice(t: TestContext, program: string) {
+async function startVoice(t: TestContext, program: string, mode = "--public-demo") {
   const dir = await mkdtemp(resolve(process.env.TMPDIR ?? ".", "fieldline-voice-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const cli = resolve(dir, "whisper-cli"), model = resolve(dir, "tiny.en.bin");
   await writeFile(cli, `#!${process.execPath}\n${program}`, { mode: 0o700 });
   await writeFile(model, "test model");
-  const app = await start(t, ["--public-demo"], {
+  const app = await start(t, [mode], {
     PERSONAL_ORIGIN: voiceOrigin, FIELDLINE_WHISPER_CLI: cli, FIELDLINE_WHISPER_MODEL: model,
     FIELDLINE_PUBLIC_DICTATION: "true", STT_API_URL: "https://example.invalid",
   });
@@ -96,6 +96,32 @@ async function pairVoice(app: Awaited<ReturnType<typeof start>>) {
   return { ...app, headers, request };
 }
 
+test("provisional decoding is private local-only, bounded, and yields to final decoding", async (t) => {
+  const app = await startVoice(t, `const chunks = [];
+    process.stdin.on('data', b => chunks.push(b));
+    process.stdin.on('end', () => {
+      const wav = Buffer.concat(chunks);
+      if (wav[44] === 7) setTimeout(() => process.stdout.write('late partial'), 5000);
+      else process.stdout.write('final words');
+    });`, "--demo");
+  const health = await (await fetch(app.base + "/api/health")).json();
+  assert.equal(health.liveDictation, true);
+  const route = app.base + "/api/transcribe/partial";
+  const partial = (body: Buffer<ArrayBuffer>, headers = app.headers) => fetch(route, { method: "POST", headers, body });
+  assert.equal((await partial(Buffer.alloc(96000, 7), { ...app.headers, Authorization: "" })).status, 401);
+  assert.equal((await partial(Buffer.alloc(320002, 7))).status, 413);
+  const slow = partial(Buffer.alloc(96000, 7));
+  await new Promise(done => setTimeout(done, 100));
+  assert.equal((await partial(Buffer.alloc(96000, 7))).status, 429);
+  assert.deepEqual(await (await app.request()).json(), { text: "final words" });
+  assert.equal((await slow).status, 503);
+  const cloud = await pairVoice(await start(t, ["--demo"], { PERSONAL_ORIGIN: voiceOrigin, STT_API_URL: "https://example.invalid" }));
+  assert.equal((await (await fetch(cloud.base + "/api/health")).json()).liveDictation, false);
+  assert.equal((await fetch(cloud.base + "/api/transcribe/partial", {
+    method: "POST", headers: cloud.headers, body: Buffer.alloc(96000, 7),
+  })).status, 404);
+});
+
 test("opt-in public dictation pipes authenticated PCM to the local CPU in memory", async (t) => {
   const app = await startVoice(t, `const chunks = [];
     process.stdin.on('data', b => chunks.push(b));
@@ -109,6 +135,10 @@ test("opt-in public dictation pipes authenticated PCM to the local CPU in memory
   const health = await (await fetch(app.base + "/api/health")).json();
   assert.equal(health.voiceEnabled, true);
   assert.equal(health.publicDictation, true);
+  assert.equal(health.liveDictation, false);
+  assert.equal((await fetch(app.base + "/api/transcribe/partial", {
+    method: "POST", headers: app.headers, body: Buffer.alloc(96000, 9),
+  })).status, 404);
   assert.equal(health.dictationMaxSeconds, 10);
   assert.equal((await app.request({ Authorization: "Bearer " + "0".repeat(64) })).status, 401);
   const result = await app.request();
@@ -180,7 +210,7 @@ test("preview guard exposes only bounded audio uploads from the exact web origin
   } as RequestInit);
   assert.equal(streamed.status, 413);
   assert.deepEqual(await (await probe()).json(), { text: "through the guard" });
-  for (const path of ["/api/glasses/action", "/api/login/qr/start", "/api/glasses/chats/demo:maya/read"]) {
+  for (const path of ["/api/glasses/action", "/api/login/qr/start", "/api/glasses/chats/demo:maya/read", "/api/transcribe/partial"]) {
     assert.equal((await fetch(base + path, post({}, { Authorization: app.headers.Authorization }))).status, 404);
   }
   for (const path of ["/personal.html", "/v1/audio/transcriptions", "/models/tiny.en.bin"]) {
@@ -207,6 +237,15 @@ test("native tiny.en recognizes real JFK speech through the guarded preview and 
     const app = await pairVoice(await start(t, [mode], { ...env, FIELDLINE_PUBLIC_DICTATION: String(preview) }));
     const base = preview ? await startGuard(t, app) : app.base;
     assert.equal((await (await fetch(base + "/api/health")).json()).voiceEnabled, true);
+    if (!preview) {
+      const provisional = await fetch(base + "/api/transcribe/partial", {
+        method: "POST", headers: app.headers, body: audio.subarray(0, 160000),
+      });
+      assert.equal(provisional.status, 200, await provisional.clone().text());
+      const { text } = await provisional.json();
+      assert.match(text, /my fellow Americans ask not/i);
+      t.diagnostic(`private provisional (first 5 seconds): ${text}`);
+    }
     const since = performance.now();
     const result = await fetch(base + "/api/transcribe", { method: "POST", headers: app.headers, body: audio });
     assert.equal(result.status, 200, await result.clone().text());

@@ -16,4 +16,4 @@ createServer(async (req, res) => {
     return;
   }
   res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ text: "I’ll bring the prototype." }));
-}).listen(3014, "127.0.0.1");
+}).listen(Number(process.env.FIELDLINE_STT_FIXTURE_PORT ?? 3014), "127.0.0.1");

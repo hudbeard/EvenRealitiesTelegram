@@ -31,7 +31,7 @@ async function gesture(action) {
 await frame("Chats");
 await gesture("long_press");
 const consent = await frame("Enable dictation?");
-assert.match(consent.body, /Nothing goes to Telegram/);
+assert.match(consent.body, /(?:Nothing|No audio) goes to Telegram/);
 await gesture("long_press_release");
 await frame("Enable dictation?");
 await gesture("double_click");
