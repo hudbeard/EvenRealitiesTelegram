@@ -21,7 +21,7 @@ Dictation requires consent and a separate recording gesture. Private [whisper.cp
 
 ## Reply ideas
 
-Built-in replies work without a model. For private model suggestions, set `REPLY_AI_URL` to the full OpenAI-compatible `/v1/chat/completions` URL with JSON Schema output and set `REPLY_AI_MODEL`. Prefer a loopback provider. `REPLY_AI_KEY` is optional; to use a non-loopback HTTPS provider the owner must opt into sharing the excerpt with `REPLY_AI_ALLOW_EXTERNAL=true`. The request contains an excerpt of the selected incoming message (at most 1,200 characters), not a transcript of the chat. Suggestions never replace the draft, take over the current selection, or send automatically.
+Built-in replies work without a model. For private model suggestions, set `REPLY_AI_URL` to the full OpenAI-compatible `/v1/chat/completions` URL with JSON Schema output and set `REPLY_AI_MODEL`. Prefer a loopback provider. `REPLY_AI_KEY` is optional. To use a non-loopback HTTPS provider, the owner must opt into sharing the selected incoming message with `REPLY_AI_ALLOW_EXTERNAL=true`. Fieldline skips messages over 1,200 UTF-8 bytes instead of truncating them. It does not send the rest of the conversation. Suggestions never replace the draft, move the selection, or send automatically.
 
 The ordinary public demo does not use the private provider settings. The optional judge integration is separate and restricted to approved synthetic fixture messages, not account messages or visitor text.
 
